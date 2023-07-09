@@ -127,7 +127,9 @@ static int dw_mipi_dsi_phy_init(void *priv_data)
 		       FIELD_PREP(MIPI_DSI_TOP_IN_COLOR_MODE, venc_data_width) |
 		       FIELD_PREP(MIPI_DSI_TOP_COMP2_SEL, 2) |
 		       FIELD_PREP(MIPI_DSI_TOP_COMP1_SEL, 1) |
-		       FIELD_PREP(MIPI_DSI_TOP_COMP0_SEL, 0),
+		       FIELD_PREP(MIPI_DSI_TOP_COMP0_SEL, 0) |
+		           (mipi_dsi->mode->flags & DRM_MODE_FLAG_NHSYNC ? 0 : MIPI_DSI_TOP_HSYNC_INVERT) |
+		           (mipi_dsi->mode->flags & DRM_MODE_FLAG_NVSYNC ? 0 : MIPI_DSI_TOP_VSYNC_INVERT),
 			mipi_dsi->base + MIPI_DSI_TOP_CNTL);
 
 	return phy_configure(mipi_dsi->phy, &mipi_dsi->phy_opts);
