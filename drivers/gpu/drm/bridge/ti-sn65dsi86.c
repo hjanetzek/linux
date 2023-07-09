@@ -730,6 +730,10 @@ static int ti_sn_attach_host(struct auxiliary_device *adev, struct ti_sn65dsi86 
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO;
+	if (of_property_read_bool(pdata->dev->of_node, "burst-mode")) {
+		dsi->mode_flags |= MIPI_DSI_MODE_VIDEO_BURST;
+		printk(KERN_DEBUG "ti_sn65dsi86: burst mode enabled\n");
+	};
 
 	/* check if continuous dsi clock is required or not */
 	pm_runtime_get_sync(dev);
