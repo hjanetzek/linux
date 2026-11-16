@@ -9,6 +9,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
 #include <sound/pcm.h>
@@ -64,6 +65,8 @@ struct q6asm_dai_rtd {
 	uint64_t copied_total;
 	uint16_t bits_per_sample;
 	snd_pcm_uframes_t queue_ptr;
+	/* retries queuing playback periods the APR channel had no room for */
+	struct delayed_work queue_work;
 	uint16_t source; /* Encoding source bit mask */
 	struct audio_client *audio_client;
 	uint32_t next_track_stream_id;
@@ -189,6 +192,9 @@ static void event_handler(uint32_t opcode, uint32_t token,
 		break;
 	case ASM_CLIENT_EVENT_DATA_WRITE_DONE:
 		snd_pcm_period_elapsed(substream);
+		/* periods the APR channel had no room for earlier: room again now */
+		if (delayed_work_pending(&prtd->queue_work))
+			mod_delayed_work(system_highpri_wq, &prtd->queue_work, 0);
 		break;
 	case ASM_CLIENT_EVENT_DATA_READ_DONE:
 		snd_pcm_period_elapsed(substream);
@@ -222,6 +228,13 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
 	}
 
 	prtd->pcm_count = snd_pcm_lib_period_bytes(substream);
+	/*
+	 * The stream starts over: prepare resets the application pointer (to hw_ptr, which is 0 for a
+	 * stream that isn't running). A queue_ptr left from before (an xrun and a prepare to recover,
+	 * as JACK does) would make appl_ptr - queue_ptr underflow, and ack would queue "periods" until
+	 * the APR channel is full.
+	 */
+	prtd->queue_ptr = 0;
 	/* rate and channels are sent to audio driver */
 	if (prtd->state == Q6ASM_STREAM_RUNNING) {
 		/* clear the previous setup if any  */
@@ -309,24 +322,81 @@ open_err:
 	return ret;
 }
 
+/*
+ * Queue the playback periods the application has written since the last call. APR sends with
+ * rpmsg_trysend(): when the channel's FIFO to the DSP is full (on SMD right after the commands of
+ * a stream start, before the DSP has read them) it fails with -EAGAIN. That is not an error of the
+ * stream: the periods stay pending and are queued again from a work item. Called with the stream
+ * lock held.
+ */
+static int q6asm_dai_queue_pending(struct q6asm_dai_rtd *prtd)
+{
+	struct snd_pcm_substream *substream = prtd->substream;
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	snd_pcm_uframes_t appl_ptr = runtime->control->appl_ptr;
+	snd_pcm_sframes_t avail, avail_periods;
+	int i, ret;
+
+	if (prtd->state != Q6ASM_STREAM_RUNNING)
+		return 0;
+
+	/* the application pointer wraps at the boundary */
+	avail = appl_ptr - prtd->queue_ptr;
+	if (avail < 0)
+		avail += runtime->boundary;
+	avail_periods = avail / runtime->period_size;
+	/* more than the buffer holds is the pointers out of step, not data to queue */
+	if (avail_periods > runtime->periods) {
+		dev_warn_ratelimited(substream->pcm->card->dev,
+				     "playback pointers out of step (appl %lu, queued %lu)\n",
+				     appl_ptr, prtd->queue_ptr);
+		prtd->queue_ptr = appl_ptr;
+		return 0;
+	}
+	for (i = 0; i < avail_periods; i++) {
+		ret = q6asm_write_async(prtd->audio_client, prtd->stream_id,
+					prtd->pcm_count, 0, 0, 0);
+		if (ret == -EAGAIN) {
+			mod_delayed_work(system_highpri_wq, &prtd->queue_work,
+					 msecs_to_jiffies(1));
+			return 0;
+		}
+		if (ret < 0)
+			return ret;
+		prtd->queue_ptr += runtime->period_size;
+		if (prtd->queue_ptr >= runtime->boundary)
+			prtd->queue_ptr -= runtime->boundary;
+	}
+
+	return 0;
+}
+
+static void q6asm_dai_queue_work(struct work_struct *work)
+{
+	struct q6asm_dai_rtd *prtd = container_of(to_delayed_work(work),
+						  struct q6asm_dai_rtd, queue_work);
+	struct snd_pcm_substream *substream = prtd->substream;
+	unsigned long flags;
+	int ret;
+
+	snd_pcm_stream_lock_irqsave(substream, flags);
+	ret = q6asm_dai_queue_pending(prtd);
+	snd_pcm_stream_unlock_irqrestore(substream, flags);
+
+	if (ret < 0)
+		dev_err(substream->pcm->card->dev, "Error queuing playback buffer %d\n", ret);
+}
+
 static int q6asm_dai_ack(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct q6asm_dai_rtd *prtd = runtime->private_data;
-	int i, ret = 0, avail_periods;
+	int ret = 0;
 
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK && prtd->state == Q6ASM_STREAM_RUNNING) {
-		avail_periods = (runtime->control->appl_ptr - prtd->queue_ptr)/runtime->period_size;
-		for (i = 0; i < avail_periods; i++) {
-			ret = q6asm_write_async(prtd->audio_client, prtd->stream_id,
-					   prtd->pcm_count, 0, 0, 0);
-
-			if (ret < 0) {
-				dev_err(component->dev, "Error queuing playback buffer %d\n", ret);
-				return ret;
-			}
-			prtd->queue_ptr += runtime->period_size;
-		}
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+		ret = q6asm_dai_queue_pending(prtd);
+		if (ret < 0)
+			dev_err(component->dev, "Error queuing playback buffer %d\n", ret);
 	}
 
 	return ret;
@@ -347,6 +417,7 @@ static int q6asm_dai_trigger(struct snd_soc_component *component,
 				       0, 0, 0);
 		break;
 	case SNDRV_PCM_TRIGGER_STOP:
+		cancel_delayed_work(&prtd->queue_work);
 		ret = q6asm_cmd_nowait(prtd->audio_client, prtd->stream_id,
 				       CMD_EOS);
 		break;
@@ -388,6 +459,7 @@ static int q6asm_dai_open(struct snd_soc_component *component,
 		return -ENOMEM;
 
 	prtd->substream = substream;
+	INIT_DELAYED_WORK(&prtd->queue_work, q6asm_dai_queue_work);
 	prtd->audio_client = q6asm_audio_client_alloc(dev,
 				(q6asm_cb)event_handler, prtd, stream_id,
 				LEGACY_PCM_MODE);
@@ -461,6 +533,7 @@ static int q6asm_dai_close(struct snd_soc_component *component,
 	struct snd_soc_pcm_runtime *soc_prtd = snd_soc_substream_to_rtd(substream);
 	struct q6asm_dai_rtd *prtd = runtime->private_data;
 
+	cancel_delayed_work_sync(&prtd->queue_work);
 	if (prtd->audio_client) {
 		if (prtd->state == Q6ASM_STREAM_RUNNING) {
 			q6asm_cmd(prtd->audio_client, prtd->stream_id,
