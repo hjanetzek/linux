@@ -4902,7 +4902,11 @@ static int tapan_trigger(struct snd_pcm_substream *substream, int cmd, struct sn
 		slim_stream_disable(dai_data->sruntime);
 		slim_stream_unprepare(dai_data->sruntime);
 		dai_data->stream_up = false;
-		tapan_slim_ports_disable(tapan, dai_data, substream->stream);
+		/*
+		 * The slave ports stay enabled: a stream is restarted with prepare and start only
+		 * (JACK after an xrun), without hw_params that would set them up again; they are
+		 * disabled in hw_free
+		 */
 		break;
 	default:
 		break;
@@ -4972,8 +4976,18 @@ static int tapan_get_channel_map(const struct snd_soc_dai *dai,
 	return 0;
 }
 
+static int tapan_slim_hw_free(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+{
+	struct tapan_priv *tapan = snd_soc_component_get_drvdata(dai->component);
+
+	tapan_slim_ports_disable(tapan, &tapan->dai[dai->id], substream->stream);
+
+	return 0;
+}
+
 static const struct snd_soc_dai_ops tapan_dai_ops = {
 	.hw_params = tapan_slim_hw_params,
+	.hw_free = tapan_slim_hw_free,
 	.trigger = tapan_trigger,
 	.set_channel_map = tapan_set_channel_map,
 	.get_channel_map = tapan_get_channel_map,
