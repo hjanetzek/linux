@@ -155,6 +155,11 @@
 		compatible = "simple-battery";
 		device-chemistry = "lithium-ion";
 		charge-full-design-microamp-hours = <2100000>;
+		/*
+		 * measured on this phone: 106 mV over 546 mA between charging and discharging at about
+		 * half charge (downstream's default_rbatt_mohm for a new battery: 177 mOhm)
+		 */
+		factory-internal-resistance-micro-ohms = <195000>;
 		voltage-min-design-microvolt = <3400000>;
 		voltage-max-design-microvolt = <4350000>;
 		ocv-capacity-celsius = <25>;
@@ -1257,11 +1262,11 @@
  */
 &smbb {
 	/*
-	 * the battery voltage, and from it a capacity estimate: VPH_PWR (VADC_VSYS), the battery's
-	 * voltage here (the VADC driver has no scaling for VBAT_SNS; both read the same)
+	 * the battery voltage (VBAT_SNS) and current (the IADC's internal sense resistor), and
+	 * from them a capacity estimate
 	 */
-	io-channels = <&pm8226_vadc VADC_VSYS>;
-	io-channel-names = "vbat";
+	io-channels = <&pm8226_vadc VADC_VBAT_SNS>, <&pm8226_iadc 0>;
+	io-channel-names = "vbat", "ibat";
 	monitored-battery = <&battery>;
 
 	qcom,fast-charge-safe-current = <1500000>;
@@ -1274,3 +1279,15 @@
 	status = "okay";
 };
 
+
+&pm8226_vadc {
+	channel@6 {
+		reg = <VADC_VBAT_SNS>;
+		qcom,pre-scaling = <1 3>;
+		label = "vbat_sns";
+	};
+};
+
+&pm8226_iadc {
+	#io-channel-cells = <1>;
+};
