@@ -1316,6 +1316,12 @@
 	io-channels = <&pm8226_vadc VADC_VBAT_SNS>, <&pm8226_iadc 0>;
 	io-channel-names = "vbat", "ibat";
 	monitored-battery = <&battery>;
+	/*
+	 * The battery temperature comparators' range [25%:80%] of the reference: with the S III Neo's
+	 * thermistor divider that's hot at about 50 degrees C, cold at about -3 (downstream's table);
+	 * the default [35%:70%] is hot at 36 degrees already, and charging stopped at room temperature
+	 */
+	qcom,jeita-extended-temp-range;
 
 	qcom,fast-charge-safe-current = <1500000>;
 	qcom,fast-charge-current-limit = <1500000>;
