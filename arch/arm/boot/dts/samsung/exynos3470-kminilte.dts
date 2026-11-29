@@ -506,3 +506,13 @@
 		reset-gpios = <&gpx2 4 GPIO_ACTIVE_LOW>;
 	};
 };
+
+/*
+ * The GPU at a fixed 266 MHz (MPLL 800 MHz / 3), downstream's lowest level (850 mV at ASV group 5;
+ * vdd_g3d stays at S-Boot's 1.1 V for now, no DVFS yet)
+ */
+&gpu {
+	assigned-clocks = <&cmu CLK_DIV_G3D>;
+	assigned-clock-rates = <266666667>;
+	status = "okay";
+};
