@@ -135,6 +135,7 @@ void exynos_set_delayed_reset_assertion(bool enable)
  * feat, the matches below should be moved to suspend.c.
  */
 static const struct of_device_id exynos_dt_pmu_match[] = {
+	{ .compatible = "samsung,exynos3470-pmu" },	/* platsmp.c needs it before the PMU driver */
 	{ .compatible = "samsung,exynos5260-pmu" },
 	{ .compatible = "samsung,exynos5410-pmu" },
 	{ /*sentinel*/ },

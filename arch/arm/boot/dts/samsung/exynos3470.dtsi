@@ -94,21 +94,22 @@
 			#clock-cells = <1>;
 		};
 
+		/* SYSRAM_NS at 0x0206f000 on the 3470 (downstream EXYNOS3470_PA_SYSRAM_NS), not 0x0205f000 */
 		sysram@2020000 {
 			compatible = "mmio-sram";
-			reg = <0x02020000 0x40000>;
+			reg = <0x02020000 0x50000>;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			ranges = <0 0x02020000 0x40000>;
+			ranges = <0 0x02020000 0x50000>;
 
 			smp-sram@0 {
 				compatible = "samsung,exynos4210-sysram";
 				reg = <0x0 0x1000>;
 			};
 
-			smp-sram@3f000 {
+			smp-sram@4f000 {
 				compatible = "samsung,exynos4210-sysram-ns";
-				reg = <0x3f000 0x1000>;
+				reg = <0x4f000 0x1000>;
 			};
 		};
 

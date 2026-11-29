@@ -28,7 +28,7 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel panic=10 deferred_probe_timeout=5 maxcpus=1 clk_ignore_unused pd_ignore_unused console=seclog console=tty0 fbcon=font:TER16x32";
+		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel panic=10 deferred_probe_timeout=5 clk_ignore_unused pd_ignore_unused console=seclog console=tty0 fbcon=font:TER16x32";
 
 		/* the bootloader's splash (downstream s3cfb.bootloaderfb=0x9ec00000: 720x1280, 32 bpp) */
 		framebuffer0: framebuffer@9ec00000 {
@@ -68,6 +68,12 @@
 			interrupt-parent = <&gpx3>;
 			interrupts = <3 IRQ_TYPE_EDGE_FALLING>;
 		};
+	};
+
+	/* the secure monitor (TrustZone, MobiCore): secondary cores boot through SYSRAM_NS */
+	firmware@206f000 {
+		compatible = "samsung,secure-firmware";
+		reg = <0x0206f000 0x1000>;
 	};
 
 	reserved-memory {
