@@ -289,6 +289,19 @@
 			status = "disabled";
 		};
 
+		i2c_3: i2c@13890000 {
+			compatible = "samsung,s3c2440-i2c";
+			reg = <0x13890000 0x100>;
+			interrupts = <GIC_SPI 116 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu CLK_I2C3>;
+			clock-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c3_bus>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		/* dw_mmc channel 0 (the eMMC), as the 3250's mshc_0 (downstream: S3C_PA_HSMMC0, SPI 142, no SMU) */
 		mshc_0: mmc@12510000 {
 			compatible = "samsung,exynos5420-dw-mshc";

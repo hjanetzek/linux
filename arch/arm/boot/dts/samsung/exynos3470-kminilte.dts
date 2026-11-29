@@ -437,6 +437,19 @@
 				regulator-boot-on;
 			};
 
+			/* the touch controller's supplies (downstream vtsp_a3v3 / vdd_tsp_1v8), off from S-Boot */
+			ldo32_reg: LDO32 {
+				regulator-name = "vtsp_a3v3";
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
+			};
+
+			ldo37_reg: LDO37 {
+				regulator-name = "vdd_tsp_1v8";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+
 			ldo40_reg: LDO40 {
 				regulator-name = "vdd_ldo40";
 				regulator-always-on;
@@ -515,4 +528,41 @@
 	assigned-clocks = <&cmu CLK_DIV_G3D>;
 	assigned-clock-rates = <266666667>;
 	status = "okay";
+};
+
+/* the touch controller: Cypress CYTTSP5 (TT21000 family) at 0x24, interrupt GPX3(5); no reset pin */
+&i2c_3 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <400000>;
+	status = "okay";
+
+	touchscreen@24 {
+		compatible = "cypress,tt21000";
+		reg = <0x24>;
+		interrupt-parent = <&gpx3>;
+		interrupts = <5 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-0 = <&tsp_int>;
+		pinctrl-names = "default";
+		vdd-supply = <&ldo32_reg>;
+		vddio-supply = <&ldo37_reg>;
+	};
+};
+
+&pinctrl_1 {
+	/* pull-up from board revision 1 on (downstream cyttsp5_hw_power); S-Boot: hw_rev=6 */
+	tsp_int: tsp-int-pins {
+		samsung,pins = "gpx3-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+};
+
+/* TSP_TA: tells the touch controller about a charger; downstream holds it low */
+&gpm1 {
+	tsp-ta-hog {
+		gpio-hog;
+		gpios = <3 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "tsp-ta";
+	};
 };
