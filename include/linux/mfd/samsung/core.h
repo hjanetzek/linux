@@ -45,6 +45,7 @@ enum sec_device_type {
 	S2MPS13X,
 	S2MPS14X,
 	S2MPS15X,
+	S2MPU01A,
 	S2MPU02,
 	S2MPU05,
 	S2MU005,

@@ -16,6 +16,7 @@
 #include <linux/mfd/samsung/s2mps13.h>
 #include <linux/mfd/samsung/s2mps14.h>
 #include <linux/mfd/samsung/s2mps15.h>
+#include <linux/mfd/samsung/s2mpu01a.h>
 #include <linux/mfd/samsung/s2mpu02.h>
 #include <linux/mfd/samsung/s2mu005.h>
 #include <linux/mfd/samsung/s5m8767.h>
@@ -51,6 +52,35 @@ static bool s2mps11_volatile(struct device *dev, unsigned int reg)
 		return false;
 	default:
 		return true;
+	}
+}
+
+static bool s2mpu01a_volatile(struct device *dev, unsigned int reg)
+{
+	switch (reg) {
+	case S2MPU01A_REG_INT1M:
+	case S2MPU01A_REG_INT2M:
+	case S2MPU01A_REG_INT3M:
+		return false;
+	default:
+		return true;
+	}
+}
+
+/*
+ * Reads with side effects: the interrupt status registers clear on read, and a read of DVS_DATA
+ * advances DVS_PTR (seen on the Galaxy S5 mini). Keep regmap's debugfs dump away from them.
+ */
+static bool s2mpu01a_precious(struct device *dev, unsigned int reg)
+{
+	switch (reg) {
+	case S2MPU01A_REG_INT1:
+	case S2MPU01A_REG_INT2:
+	case S2MPU01A_REG_INT3:
+	case S2MPU01A_REG_DVS_DATA:
+		return true;
+	default:
+		return false;
 	}
 }
 
@@ -126,6 +156,16 @@ static const struct regmap_config s2mps15_regmap_config = {
 
 	.max_register = S2MPS15_REG_LDODSCH4,
 	.volatile_reg = s2mps11_volatile,
+	.cache_type = REGCACHE_FLAT,
+};
+
+static const struct regmap_config s2mpu01a_regmap_config = {
+	.reg_bits = 8,
+	.val_bits = 8,
+
+	.max_register = S2MPU01A_REG_LDO38_42_1,
+	.volatile_reg = s2mpu01a_volatile,
+	.precious_reg = s2mpu01a_precious,
 	.cache_type = REGCACHE_FLAT,
 };
 
@@ -215,6 +255,11 @@ static const struct sec_pmic_i2c_platform_data s2mps15_data = {
 	.device_type = S2MPS15X,
 };
 
+static const struct sec_pmic_i2c_platform_data s2mpu01a_data = {
+	.regmap_cfg = &s2mpu01a_regmap_config,
+	.device_type = S2MPU01A,
+};
+
 static const struct sec_pmic_i2c_platform_data s2mpu02_data = {
 	.regmap_cfg = &s2mpu02_regmap_config,
 	.device_type = S2MPU02,
@@ -242,6 +287,7 @@ static const struct of_device_id sec_pmic_i2c_of_match[] = {
 	{ .compatible = "samsung,s2mps13-pmic", .data = &s2mps13_data, },
 	{ .compatible = "samsung,s2mps14-pmic", .data = &s2mps14_data, },
 	{ .compatible = "samsung,s2mps15-pmic", .data = &s2mps15_data, },
+	{ .compatible = "samsung,s2mpu01a-pmic", .data = &s2mpu01a_data, },
 	{ .compatible = "samsung,s2mpu02-pmic", .data = &s2mpu02_data, },
 	{ .compatible = "samsung,s2mpu05-pmic", .data = &s2mpu05_data, },
 	{ .compatible = "samsung,s2mu005-pmic", .data = &s2mu005_data, },

@@ -28,7 +28,7 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel panic=10 deferred_probe_timeout=5 clk_ignore_unused pd_ignore_unused console=seclog console=tty0 fbcon=font:TER16x32";
+		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel panic=10 deferred_probe_timeout=5 clk_ignore_unused pd_ignore_unused regulator_ignore_unused console=seclog console=tty0 fbcon=font:TER16x32";
 
 		/* the bootloader's splash (downstream s3cfb.bootloaderfb=0x9ec00000: 720x1280, 32 bpp) */
 		framebuffer0: framebuffer@9ec00000 {
@@ -150,9 +150,127 @@
 	status = "okay";
 };
 
-/* the PMIC (S2MPU01, 0x66), not described yet: read-only from user space for now */
+/*
+ * The PMIC, S2MPU01A at 0x66 (downstream board-kmini-power.c), interrupt EINT6 (GPX0(6)) not used
+ * yet. First step: only the regulators the bootloader has on, always on and without voltage
+ * constraints, so that nothing is written; the names after downstream's (buck5-8, LDO1/3/40 have
+ * none there). Voltages as S-Boot leaves them: BUCK1-4 1.1 V, BUCK5 1.2 V, BUCK6 1.35 V, BUCK7 2.0 V,
+ * BUCK8 2.7 V; LDO4 (the eMMC's I/O) 2.8 V.
+ */
 &i2c_0 {
 	samsung,i2c-sda-delay = <100>;
 	samsung,i2c-max-bus-freq = <100000>;
 	status = "okay";
+
+	pmic@66 {
+		compatible = "samsung,s2mpu01a-pmic";
+		reg = <0x66>;
+
+		regulators {
+			buck1_reg: BUCK1 {
+				regulator-name = "vdd_mif";
+				regulator-always-on;
+			};
+
+			buck2_reg: BUCK2 {
+				regulator-name = "vdd_arm";
+				regulator-always-on;
+			};
+
+			buck3_reg: BUCK3 {
+				regulator-name = "vdd_int";
+				regulator-always-on;
+			};
+
+			buck4_reg: BUCK4 {
+				regulator-name = "vdd_g3d";
+				regulator-always-on;
+			};
+
+			buck5_reg: BUCK5 {
+				regulator-name = "vdd_buck5";
+				regulator-always-on;
+			};
+
+			buck6_reg: BUCK6 {
+				regulator-name = "vdd_buck6";
+				regulator-always-on;
+			};
+
+			buck7_reg: BUCK7 {
+				regulator-name = "vdd_buck7";
+				regulator-always-on;
+			};
+
+			buck8_reg: BUCK8 {
+				regulator-name = "vdd_buck8";
+				regulator-always-on;
+			};
+
+			ldo1_reg: LDO1 {
+				regulator-name = "vdd_ldo1";
+				regulator-always-on;
+			};
+
+			ldo2_reg: LDO2 {
+				regulator-name = "vdd_ldo2";
+				regulator-always-on;
+			};
+
+			ldo3_reg: LDO3 {
+				regulator-name = "vdd_ldo3";
+				regulator-always-on;
+			};
+
+			ldo4_reg: LDO4 {
+				regulator-name = "vddq_mmc";
+				regulator-always-on;
+			};
+
+			ldo5_reg: LDO5 {
+				regulator-name = "vdd_pll_1v8";
+				regulator-always-on;
+			};
+
+			ldo6_reg: LDO6 {
+				regulator-name = "vdd_pll_1v0";
+				regulator-always-on;
+			};
+
+			ldo7_reg: LDO7 {
+				regulator-name = "vdd_ldo7";
+				regulator-always-on;
+			};
+
+			ldo8_reg: LDO8 {
+				regulator-name = "vdd_ldo8";
+				regulator-always-on;
+			};
+
+			ldo9_reg: LDO9 {
+				regulator-name = "vdd_ldo9";
+				regulator-always-on;
+			};
+
+			ldo27_reg: LDO27 {
+				regulator-name = "gps_2v85";
+				regulator-always-on;
+			};
+
+			ldo29_reg: LDO29 {
+				regulator-name = "vlcd_3v0";
+				regulator-always-on;
+			};
+
+			ldo30_reg: LDO30 {
+				regulator-name = "vlcd_1v8";
+				regulator-always-on;
+			};
+
+			ldo40_reg: LDO40 {
+				regulator-name = "vdd_ldo40";
+				regulator-always-on;
+			};
+		};
+	};
 };

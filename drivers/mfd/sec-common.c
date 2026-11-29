@@ -93,6 +93,10 @@ static const struct mfd_cell s2mpa01_devs[] = {
 	MFD_CELL_RES("s2mps14-rtc", s2mps14_rtc_resources),
 };
 
+static const struct mfd_cell s2mpu01a_devs[] = {
+	MFD_CELL_NAME("s2mpu01a-regulator"),
+};
+
 static const struct mfd_cell s2mpu02_devs[] = {
 	MFD_CELL_NAME("s2mpu02-regulator"),
 };
@@ -262,6 +266,10 @@ int sec_pmic_probe(struct device *dev, int device_type, unsigned int irq,
 	case S2MPS15X:
 		sec_devs = s2mps15_devs;
 		num_sec_devs = ARRAY_SIZE(s2mps15_devs);
+		break;
+	case S2MPU01A:
+		sec_devs = s2mpu01a_devs;
+		num_sec_devs = ARRAY_SIZE(s2mpu01a_devs);
 		break;
 	case S2MPU02:
 		sec_devs = s2mpu02_devs;
