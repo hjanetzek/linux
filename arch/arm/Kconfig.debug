@@ -1804,6 +1804,21 @@ config DEBUG_UART_8250_PALMCHIP
 	  except for having a different register layout.  Say Y here if
 	  the debug UART is of this type.
 
+config DEBUG_KMINILTE_BRINGUP
+	bool "Samsung Galaxy S5 mini bring-up: watchdog at boot, phase stripes on the screen"
+	depends on ARCH_EXYNOS
+	help
+	  For the bring-up of the Galaxy S5 mini (Exynos 3470), which has no usable UART: the
+	  decompressor arms the SoC watchdog (a hang ends in a reset after about 21 s) and paints
+	  coloured stripes into the bootloader's splash framebuffer at 0x9ec00000 at each boot phase.
+	  Not for other boards.
+
+config DEBUG_KMINILTE_BRINGUP_NO_CACHE_ON
+	bool "Galaxy S5 mini bring-up: decompressor without MMU and caches"
+	depends on DEBUG_KMINILTE_BRINGUP
+	help
+	  Skip the decompressor's cache_on (slow decompression), to test whether it hangs there.
+
 config DEBUG_UNCOMPRESS
 	bool "Enable decompressor debugging via DEBUG_LL output"
 	depends on !ARCH_MULTIPLATFORM

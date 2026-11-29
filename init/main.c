@@ -26,6 +26,7 @@
 #include <linux/delay.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
+#include <linux/kminilte-bringup.h>
 #include <linux/initrd.h>
 #include <linux/memblock.h>
 #include <linux/acpi.h>
@@ -1047,6 +1048,7 @@ void start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_core_init();
+	kminilte_stripe(25, 0xffff8000, false);	/* orange: paging_init and mm_core_init done */
 	maple_tree_init();
 	poking_init();
 	ftrace_init();
@@ -1554,6 +1556,8 @@ void __weak free_initmem(void)
 static int __ref kernel_init(void *unused)
 {
 	int ret;
+
+	kminilte_stripe(6, 0xff00ffff, false);	/* cyan: kernel_init */
 
 	init_userspace_fs();
 

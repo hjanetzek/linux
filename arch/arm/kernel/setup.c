@@ -28,6 +28,7 @@
 #include <linux/bug.h>
 #include <linux/compiler.h>
 #include <linux/sort.h>
+#include <linux/kminilte-bringup.h>
 #include <linux/psci.h>
 
 #include <asm/unified.h>
@@ -1134,8 +1135,10 @@ void __init setup_arch(char **cmdline_p)
 
 	early_fixmap_init();
 	early_ioremap_init();
+	kminilte_stripe(3, 0xff0000ff, true);	/* blue: setup_arch, early_ioremap */
 
 	parse_early_param();
+	kminilte_stripe(4, 0xffffffff, true);	/* white: early params (earlycon) */
 
 #ifdef CONFIG_MMU
 	early_mm_init(mdesc);
@@ -1152,6 +1155,7 @@ void __init setup_arch(char **cmdline_p)
 	/* Memory may have been removed so recalculate the bounds. */
 	adjust_lowmem_bounds();
 
+	kminilte_stripe(5, 0xffffff00, true);	/* yellow: memblock set up, before paging_init */
 	early_ioremap_reset();
 
 	paging_init(mdesc);
