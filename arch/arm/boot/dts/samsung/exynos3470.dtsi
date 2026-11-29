@@ -8,12 +8,19 @@
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/gpio/gpio.h>
 
 / {
 	compatible = "samsung,exynos3470", "samsung,exynos3";
 	interrupt-parent = <&gic>;
 	#address-cells = <1>;
 	#size-cells = <1>;
+
+	aliases {
+		/* the pinctrl driver picks the bank set by this index */
+		pinctrl0 = &pinctrl_0;
+		pinctrl1 = &pinctrl_1;
+	};
 
 	cpus {
 		#address-cells = <1>;
@@ -50,6 +57,14 @@
 		#clock-cells = <0>;
 		clock-frequency = <24000000>;
 		clock-output-names = "fin_pll";
+	};
+
+	/* sclk_mmc0 as S-Boot sets it (MPLL 800 MHz / 2) */
+	sclk_mmc0: clock-mmc0 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <400000000>;
+		clock-output-names = "sclk_mmc0";
 	};
 
 	soc: soc {
@@ -130,6 +145,41 @@
 			status = "disabled";
 		};
 
+		/* the 3250's interrupts (downstream EXYNOS3_IRQ_GPIO_RT/_LB, EINT16_31) */
+		pinctrl_1: pinctrl@11000000 {
+			compatible = "samsung,exynos3470-pinctrl";
+			reg = <0x11000000 0x1000>;
+			interrupts = <GIC_SPI 225 IRQ_TYPE_LEVEL_HIGH>;
+
+			wakeup-interrupt-controller {
+				compatible = "samsung,exynos4210-wakeup-eint";
+				interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+			};
+		};
+
+		pinctrl_0: pinctrl@11400000 {
+			compatible = "samsung,exynos3470-pinctrl";
+			reg = <0x11400000 0x1000>;
+			interrupts = <GIC_SPI 240 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		/*
+		 * dw_mmc channel 0 (the eMMC), as the 3250's mshc_0 (downstream: S3C_PA_HSMMC0, SPI 142,
+		 * no SMU). Clocks fixed until a clock driver: S-Boot leaves sclk_mmc0 at MPLL / 2 =
+		 * 400 MHz (CLKDIV_FSYS1 0x0f000001), the gates on.
+		 */
+		mshc_0: mmc@12510000 {
+			compatible = "samsung,exynos5420-dw-mshc";
+			reg = <0x12510000 0x1000>;
+			interrupts = <GIC_SPI 142 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&fin_pll>, <&sclk_mmc0>;
+			clock-names = "biu", "ciu";
+			fifo-depth = <0x80>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		gic: interrupt-controller@10481000 {
 			compatible = "arm,cortex-a15-gic";
 			#interrupt-cells = <3>;
@@ -142,3 +192,5 @@
 		};
 	};
 };
+
+#include "exynos3470-pinctrl.dtsi"

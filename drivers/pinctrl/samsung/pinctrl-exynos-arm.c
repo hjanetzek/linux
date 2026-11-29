@@ -248,6 +248,71 @@ const struct samsung_pinctrl_of_match_data exynos3250_of_data __initconst = {
 	.num_ctrl	= ARRAY_SIZE(exynos3250_pin_ctrl),
 };
 
+/*
+ * Exynos3470: the Exynos4x12's banks without GPJ (controller 0) and GPL1/GPL2 (controller 1), GPK0
+ * with 8 pins (the downstream kernel's gpio-samsung.c and mach/gpio.h); the 3250's interrupts.
+ * No PMU pad retention yet: the PMU isn't an exynos-pmu (no suspend).
+ */
+static const struct samsung_pin_bank_data exynos3470_pin_banks0[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	EXYNOS_PIN_BANK_EINTG(8, 0x000, "gpa0", 0x00),
+	EXYNOS_PIN_BANK_EINTG(6, 0x020, "gpa1", 0x04),
+	EXYNOS_PIN_BANK_EINTG(8, 0x040, "gpb",  0x08),
+	EXYNOS_PIN_BANK_EINTG(5, 0x060, "gpc0", 0x0c),
+	EXYNOS_PIN_BANK_EINTG(5, 0x080, "gpc1", 0x10),
+	EXYNOS_PIN_BANK_EINTG(4, 0x0a0, "gpd0", 0x14),
+	EXYNOS_PIN_BANK_EINTG(4, 0x0c0, "gpd1", 0x18),
+	EXYNOS_PIN_BANK_EINTG(8, 0x180, "gpf0", 0x30),
+	EXYNOS_PIN_BANK_EINTG(8, 0x1a0, "gpf1", 0x34),
+	EXYNOS_PIN_BANK_EINTG(8, 0x1c0, "gpf2", 0x38),
+	EXYNOS_PIN_BANK_EINTG(6, 0x1e0, "gpf3", 0x3c),
+};
+
+static const struct samsung_pin_bank_data exynos3470_pin_banks1[] __initconst = {
+	/* Must start with EINTG banks, ordered by EINT group number. */
+	EXYNOS_PIN_BANK_EINTG(8, 0x040, "gpk0", 0x08),
+	EXYNOS_PIN_BANK_EINTG(7, 0x060, "gpk1", 0x0c),
+	EXYNOS_PIN_BANK_EINTG(7, 0x080, "gpk2", 0x10),
+	EXYNOS_PIN_BANK_EINTG(7, 0x0a0, "gpk3", 0x14),
+	EXYNOS_PIN_BANK_EINTG(4, 0x0c0, "gpl0", 0x18),
+	EXYNOS_PIN_BANK_EINTG(8, 0x260, "gpm0", 0x24),
+	EXYNOS_PIN_BANK_EINTG(7, 0x280, "gpm1", 0x28),
+	EXYNOS_PIN_BANK_EINTG(5, 0x2a0, "gpm2", 0x2c),
+	EXYNOS_PIN_BANK_EINTG(8, 0x2c0, "gpm3", 0x30),
+	EXYNOS_PIN_BANK_EINTG(8, 0x2e0, "gpm4", 0x34),
+	EXYNOS_PIN_BANK_EINTN(6, 0x120, "gpy0"),
+	EXYNOS_PIN_BANK_EINTN(4, 0x140, "gpy1"),
+	EXYNOS_PIN_BANK_EINTN(6, 0x160, "gpy2"),
+	EXYNOS_PIN_BANK_EINTN(8, 0x180, "gpy3"),
+	EXYNOS_PIN_BANK_EINTN(8, 0x1a0, "gpy4"),
+	EXYNOS_PIN_BANK_EINTN(8, 0x1c0, "gpy5"),
+	EXYNOS_PIN_BANK_EINTN(8, 0x1e0, "gpy6"),
+	EXYNOS_PIN_BANK_EINTW(8, 0xc00, "gpx0", 0x00),
+	EXYNOS_PIN_BANK_EINTW(8, 0xc20, "gpx1", 0x04),
+	EXYNOS_PIN_BANK_EINTW(8, 0xc40, "gpx2", 0x08),
+	EXYNOS_PIN_BANK_EINTW(8, 0xc60, "gpx3", 0x0c),
+};
+
+static const struct samsung_pin_ctrl exynos3470_pin_ctrl[] __initconst = {
+	{
+		/* pin-controller instance 0 data */
+		.pin_banks	= exynos3470_pin_banks0,
+		.nr_banks	= ARRAY_SIZE(exynos3470_pin_banks0),
+		.eint_gpio_init = exynos_eint_gpio_init,
+	}, {
+		/* pin-controller instance 1 data */
+		.pin_banks	= exynos3470_pin_banks1,
+		.nr_banks	= ARRAY_SIZE(exynos3470_pin_banks1),
+		.eint_gpio_init = exynos_eint_gpio_init,
+		.eint_wkup_init = exynos_eint_wkup_init,
+	},
+};
+
+const struct samsung_pinctrl_of_match_data exynos3470_of_data __initconst = {
+	.ctrl		= exynos3470_pin_ctrl,
+	.num_ctrl	= ARRAY_SIZE(exynos3470_pin_ctrl),
+};
+
 /* pin banks of exynos4210 pin-controller 0 */
 static const struct samsung_pin_bank_data exynos4210_pin_banks0[] __initconst = {
 	/* Must start with EINTG banks, ordered by EINT group number. */
