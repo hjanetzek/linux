@@ -1103,6 +1103,8 @@ void __init setup_arch(char **cmdline_p)
 		atags_vaddr = FDT_VIRT_BASE(__atags_pointer);
 
 	setup_processor();
+	if (atags_vaddr)
+		kminilte_fdt_walk(0, atags_vaddr);
 	if (atags_vaddr) {
 		mdesc = setup_machine_fdt(atags_vaddr);
 		if (mdesc)
@@ -1167,6 +1169,8 @@ void __init setup_arch(char **cmdline_p)
 		register_restart_handler(&arm_restart_nb);
 	}
 
+	if (initial_boot_params)
+		kminilte_fdt_walk(1, initial_boot_params);
 	unflatten_device_tree();
 
 	arm_dt_init_cpu_maps();

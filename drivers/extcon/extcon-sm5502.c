@@ -6,6 +6,7 @@
  * Author: Chanwoo Choi <cw00.choi@samsung.com>
  */
 
+#include <linux/kminilte-bringup.h>
 #include <linux/err.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -677,6 +678,7 @@ static int sm5022_muic_i2c_probe(struct i2c_client *i2c)
 	struct device_node *np = i2c->dev.of_node;
 	struct sm5502_muic_info *info;
 	int i, ret, irq_flags;
+	kminilte_stripe(7, 0xff0000ff, false);	/* bring-up: blue, sm5502 */
 
 	if (!np)
 		return -EINVAL;

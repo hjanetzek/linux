@@ -15,6 +15,7 @@
 // but provides extensions to which platform specific implementation of the gpio
 // and wakeup interrupts can be hooked to.
 
+#include <linux/kminilte-bringup.h>
 #include <linux/clk.h>
 #include <linux/err.h>
 #include <linux/gpio/driver.h>
@@ -1268,6 +1269,7 @@ static int samsung_pinctrl_probe(struct platform_device *pdev)
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
+	kminilte_stripe(7, 0xffff0000, false);	/* bring-up: red, pinctrl probe */
 
 	ctrl = samsung_pinctrl_get_soc_data(drvdata, pdev);
 	if (IS_ERR(ctrl)) {
@@ -1320,6 +1322,7 @@ static int samsung_pinctrl_probe(struct platform_device *pdev)
 		goto err_unregister;
 
 	platform_set_drvdata(pdev, drvdata);
+	kminilte_stripe(7, 0xff00ff00, false);	/* bring-up: green, pinctrl done */
 
 	return 0;
 

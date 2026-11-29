@@ -638,6 +638,8 @@ out_irq:
 	return err;
 }
 
+u32 kminilte_mct_stage;
+
 static int __init mct_init_dt(struct device_node *np, unsigned int int_type)
 {
 	bool frc_shared = of_property_read_bool(np, "samsung,frc-shared");
@@ -645,6 +647,7 @@ static int __init mct_init_dt(struct device_node *np, unsigned int int_type)
 	int nr_local;
 	int ret;
 
+	kminilte_mct_stage = 1;
 	nr_local = of_property_count_u32_elems(np, "samsung,local-timers");
 	if (nr_local == 0)
 		return -EINVAL;
@@ -664,17 +667,21 @@ static int __init mct_init_dt(struct device_node *np, unsigned int int_type)
 			local_idx[i] = i;
 	}
 
+	kminilte_mct_stage = 2;
 	ret = exynos4_timer_resources(np);
 	if (ret)
 		return ret;
+	kminilte_mct_stage = 3;
 
 	ret = exynos4_timer_interrupts(np, int_type, local_idx, nr_local);
 	if (ret)
 		return ret;
 
+	kminilte_mct_stage = 4;
 	ret = exynos4_clocksource_init(frc_shared);
 	if (ret)
 		return ret;
+	kminilte_mct_stage = 5;
 
 	/*
 	 * When the FRC is shared with a main processor, this secondary

@@ -14,4 +14,4 @@ obj-$(CONFIG_EXYNOS_MCPM)	+= mcpm-exynos.o
 CFLAGS_mcpm-exynos.o		+= -march=armv7-a
 
 # Galaxy S5 mini bring-up: phase stripes on the splash framebuffer
-obj-$(CONFIG_DEBUG_KMINILTE_BRINGUP)	+= kminilte-bringup.o
+obj-$(CONFIG_DEBUG_KMINILTE_BRINGUP)	+= kminilte-bringup.o kminilte-timerdiag.o

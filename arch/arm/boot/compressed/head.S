@@ -434,7 +434,8 @@ restart:	adr	r0, LC1
 		ldr	r6, [r0, #4]
 		add	sp, sp, r0
 		add	r6, r6, r0
-		kminilte_mark 10, 0xffffff00	@ yellow
+		/* no stack yet: sp lies in the appended DTB (_edata + bss + stack), which a push would corrupt */
+		kminilte_mark_nostack 10, 0xffffff00	@ yellow
 
 		get_inflated_image_size	r9, r10, lr
 
@@ -972,18 +973,15 @@ __armv4_mmu_cache_on:
 __armv7_mmu_cache_on:
 		enable_cp15_barriers	r11
 		mov	r12, lr
-		kminilte_mark 15, 0xff00ffff	@ cyan: cache_on entered
 #ifdef CONFIG_MMU
 		mrc	p15, 0, r11, c0, c1, 4	@ read ID_MMFR0
 		tst	r11, #0xf		@ VMSA
 		movne	r6, #CB_BITS | 0x02	@ !XN
 		blne	__setup_mmu
-		kminilte_mark 16, 0xffff00ff	@ magenta: page table written
 		mov	r0, #0
 		mcr	p15, 0, r0, c7, c10, 4	@ drain write buffer
 		tst	r11, #0xf		@ VMSA
 		mcrne	p15, 0, r0, c8, c7, 0	@ flush I,D TLBs
-		kminilte_mark 17, 0xff006000	@ dark green: TLBs flushed
 #endif
 		mrc	p15, 0, r0, c1, c0, 0	@ read control reg
 		bic	r0, r0, #1 << 28	@ clear SCTLR.TRE
@@ -994,25 +992,18 @@ __armv7_mmu_cache_on:
 						@ (needed for ARM1176)
 #ifdef CONFIG_MMU
  ARM_BE8(	orr	r0, r0, #1 << 25 )	@ big-endian page tables
-		kminilte_mark 20, 0xff80c0ff	@ light blue: SCTLR value prepared
 		mrcne   p15, 0, r6, c2, c0, 2   @ read ttb control reg
-		kminilte_mark 21, 0xff80ff00	@ lime: TTBCR read
 		orrne	r0, r0, #1		@ MMU enabled
 		movne	r1, #0xfffffffd		@ domain 0 = client
 		bic     r6, r6, #1 << 31        @ 32-bit translation system
 		bic     r6, r6, #(7 << 0) | (1 << 4)	@ use only ttbr0
 		mcrne	p15, 0, r3, c2, c0, 0	@ load page table pointer
-		kminilte_mark 22, 0xffff4000	@ orange-red: TTBR0 written
 		mcrne	p15, 0, r1, c3, c0, 0	@ load domain access control
-		kminilte_mark 23, 0xffa000ff	@ violet: DACR written
 		mcrne   p15, 0, r6, c2, c0, 2   @ load ttb control
-		kminilte_mark 24, 0xff808000	@ olive: TTBCR written
 #endif
 		mcr	p15, 0, r0, c7, c5, 4	@ ISB
-		kminilte_mark 18, 0xff000080	@ navy: before the MMU goes on
 		mcr	p15, 0, r0, c1, c0, 0	@ load control register
 		mrc	p15, 0, r0, c1, c0, 0	@ and read it back
-		kminilte_mark 19, 0xffa05000	@ brown: MMU on
 		mov	r0, #0
 		mcr	p15, 0, r0, c7, c5, 4	@ ISB
 		mov	pc, r12

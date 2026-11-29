@@ -7,6 +7,7 @@
  * Copyright (C) 2009, 2010 Imagination Technologies Ltd.
  */
 
+#include <linux/kminilte-bringup.h>
 #include <linux/bitops.h>
 #include <linux/clk.h>
 #include <linux/debugfs.h>
@@ -3196,6 +3197,7 @@ int dw_mci_probe(struct dw_mci *host)
 	const struct dw_mci_drv_data *drv_data = host->drv_data;
 	int width, i, ret = 0;
 	u32 fifo_size;
+	kminilte_stripe(7, 0xff00ffff, false);	/* bring-up: cyan, dw_mmc probe */
 
 	ret = dw_mci_parse_dt(host);
 	if (ret)
@@ -3384,6 +3386,7 @@ int dw_mci_probe(struct dw_mci *host)
 	/* Now that host is setup, we can enable card detect */
 	dw_mci_enable_cd(host);
 
+	kminilte_stripe(7, 0xffffffff, false);	/* bring-up: white, dw_mmc done */
 	return 0;
 
 err_dmaunmap:

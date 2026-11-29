@@ -34,6 +34,30 @@ void kminilte_stripe(int n, u32 argb, bool early)
 		memunmap(p);
 }
 
+/* stripe n as a row of 32 boxes, bit 31 left: white = 1, dark blue = 0, red ticks between bytes */
+void kminilte_word(int n, u32 val)
+{
+	phys_addr_t pa = KMINILTE_FB + n * KMINILTE_STRIPE_BYTES;
+	u32 *p = memremap(pa, KMINILTE_STRIPE_BYTES, MEMREMAP_WC);
+	int x, y;
+
+	if (!p)
+		return;
+	for (y = 0; y < 40; y++)
+		for (x = 0; x < KMINILTE_FB_W; x++) {
+			int b = (x - 8) / 22, in = (x - 8) % 22;
+			u32 c = 0xff000000;
+
+			if (y >= 4 && y < 36 && x >= 8 && b < 32 && in >= 2 && in < 20)
+				c = (val & BIT(31 - b)) ? 0xffffffff : 0xff102050;
+			else if (x >= 8 && b < 32 && b % 8 == 0 && in < 2 && b)
+				c = 0xffff0000;
+			WRITE_ONCE(p[y * KMINILTE_FB_W + x], c);
+		}
+	wmb();
+	memunmap(p);
+}
+
 /*
  * "seclog": the kernel log into Samsung's sec_log ring, which S-Boot keeps across a warm reset and
  * appends its own log to; the downstream kernel (TWRP) shows it as /proc/last_kmsg. Layout (the
@@ -44,6 +68,7 @@ void kminilte_stripe(int n, u32 argb, bool early)
  */
 #include <linux/console.h>
 #include <linux/init.h>
+#include <linux/reboot.h>
 
 #define SECLOG_BASE	0x86000000
 #define SECLOG_SIZE	0x200000
@@ -68,7 +93,31 @@ static struct console seclog_console = {
 	.index	= -1,
 };
 
-static int __init seclog_init(void)
+/*
+ * An early restart handler: the PMU's SWRESET (0x10020400), as syscon-reboot does later, so that
+ * panic= restarts (warm: the RAM keeps the sec_log) also before syscon-reboot has probed.
+ */
+static void __iomem *kminilte_swreset;
+
+static int kminilte_restart(struct notifier_block *nb, unsigned long mode, void *cmd)
+{
+	writel(1, kminilte_swreset);
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block kminilte_restart_nb = {
+	.notifier_call	= kminilte_restart,
+	.priority	= 64,
+};
+
+static void __init kminilte_restart_init(void)
+{
+	kminilte_swreset = ioremap(0x10020400, 4);
+	if (kminilte_swreset)
+		register_restart_handler(&kminilte_restart_nb);
+}
+
+int __init kminilte_early_log(void)
 {
 	void __iomem *m = ioremap(SECLOG_BASE - PAGE_SIZE, SECLOG_SIZE + PAGE_SIZE);
 	u32 __iomem *mag;
@@ -83,9 +132,10 @@ static int __init seclog_init(void)
 		writel(SECLOG_MAGIC, mag);
 	}
 	register_console(&seclog_console);
+	kminilte_restart_init();
 	return 0;
 }
-arch_initcall(seclog_init);
+/* called from start_kernel() right after mm_core_init(): a panic in time_init is logged and resets */
 
 /*
  * The USB switch (SM5502 MUIC, I2C 0x25 on a bit-banged bus: SCL GPC1(1), SDA GPC1(2), as the
