@@ -293,6 +293,11 @@ static const struct samsung_pin_bank_data exynos3470_pin_banks1[] __initconst = 
 	EXYNOS_PIN_BANK_EINTW(8, 0xc60, "gpx3", 0x0c),
 };
 
+/* pin banks of exynos3470 pin-controller 2: the audio block's gpz (downstream: EXYNOS4_PA_GPIO3) */
+static const struct samsung_pin_bank_data exynos3470_pin_banks2[] __initconst = {
+	EXYNOS_PIN_BANK_EINTN(7, 0x000, "gpz"),
+};
+
 static const struct samsung_pin_ctrl exynos3470_pin_ctrl[] __initconst = {
 	{
 		/* pin-controller instance 0 data */
@@ -305,6 +310,10 @@ static const struct samsung_pin_ctrl exynos3470_pin_ctrl[] __initconst = {
 		.nr_banks	= ARRAY_SIZE(exynos3470_pin_banks1),
 		.eint_gpio_init = exynos_eint_gpio_init,
 		.eint_wkup_init = exynos_eint_wkup_init,
+	}, {
+		/* pin-controller instance 2 data */
+		.pin_banks	= exynos3470_pin_banks2,
+		.nr_banks	= ARRAY_SIZE(exynos3470_pin_banks2),
 	},
 };
 
