@@ -425,14 +425,16 @@
 				regulator-always-on;
 			};
 
+			/* the panel's supply: on from S-Boot, switched by the panel driver (DPMS off: off) */
 			ldo29_reg: LDO29 {
 				regulator-name = "vlcd_3v0";
-				regulator-always-on;
+				regulator-boot-on;
 			};
 
+			/* the panel's supply: on from S-Boot, switched by the panel driver (DPMS off: off) */
 			ldo30_reg: LDO30 {
 				regulator-name = "vlcd_1v8";
-				regulator-always-on;
+				regulator-boot-on;
 			};
 
 			ldo40_reg: LDO40 {
