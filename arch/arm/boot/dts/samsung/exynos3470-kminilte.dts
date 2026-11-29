@@ -33,8 +33,10 @@
 		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel panic=10 deferred_probe_timeout=5 clk_ignore_unused pd_ignore_unused regulator_ignore_unused console=seclog console=tty0 fbcon=font:TER16x32";
 
 		/* the bootloader's splash (downstream s3cfb.bootloaderfb=0x9ec00000: 720x1280, 32 bpp) */
+		/* S-Boot's splash; off since exynos-drm drives the panel (it doesn't take simplefb over) */
 		framebuffer0: framebuffer@9ec00000 {
 			compatible = "simple-framebuffer";
+			status = "disabled";
 			reg = <0x9ec00000 (720 * 1280 * 4)>;
 			width = <720>;
 			height = <1280>;
@@ -481,4 +483,24 @@
 
 &cpu3 {
 	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+/* the display: FIMD0 -> DSIM0 -> EA8061V (downstream: 4 lanes, burst, HS 480 MHz, escape 20 MHz) */
+&fimd {
+	status = "okay";
+};
+
+&dsi_0 {
+	samsung,burst-clock-frequency = <480000000>;
+	samsung,esc-clock-frequency = <20000000>;
+	samsung,pll-clock-frequency = <24000000>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,ea8061v";
+		reg = <0>;
+		vdd-supply = <&ldo30_reg>;
+		vci-supply = <&ldo29_reg>;
+		reset-gpios = <&gpx2 4 GPIO_ACTIVE_LOW>;
+	};
 };
