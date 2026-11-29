@@ -770,6 +770,30 @@ static const struct exynos_cpuclk_cfg_data e3250_armclk_d[] __initconst = {
 	{  0 },
 };
 
+/*
+ * Exynos 3470 (rev 2.x), downstream exynos3470-cpufreq.c: { CORE, COREM, ATB, PCLK_DBG, APLL, CORE2 },
+ * { COPY, HPM }; CORE and CORE2 are 0 at every level.
+ */
+static const struct exynos_cpuclk_cfg_data e3470_armclk_d[] __initconst = {
+	{ 1400000, E3250_CPU_DIV0(7, 7, 6, 3), E3250_CPU_DIV1(0, 6), },
+	{ 1300000, E3250_CPU_DIV0(7, 7, 5, 3), E3250_CPU_DIV1(0, 5), },
+	{ 1200000, E3250_CPU_DIV0(7, 7, 5, 3), E3250_CPU_DIV1(0, 5), },
+	{ 1100000, E3250_CPU_DIV0(7, 7, 5, 3), E3250_CPU_DIV1(0, 4), },
+	{ 1000000, E3250_CPU_DIV0(7, 7, 4, 2), E3250_CPU_DIV1(0, 4), },
+	{  900000, E3250_CPU_DIV0(7, 7, 4, 2), E3250_CPU_DIV1(0, 4), },
+	{  800000, E3250_CPU_DIV0(7, 7, 4, 1), E3250_CPU_DIV1(0, 3), },
+	{  700000, E3250_CPU_DIV0(2, 7, 3, 1), E3250_CPU_DIV1(0, 3), },
+	{  600000, E3250_CPU_DIV0(1, 7, 3, 1), E3250_CPU_DIV1(0, 2), },
+	{  500000, E3250_CPU_DIV0(1, 7, 3, 1), E3250_CPU_DIV1(0, 2), },
+	{  400000, E3250_CPU_DIV0(1, 7, 3, 1), E3250_CPU_DIV1(0, 2), },
+	{  0 },
+};
+
+static const struct samsung_cpu_clock exynos3470_cpu_clks[] __initconst = {
+	CPU_CLK(CLK_ARM_CLK, "armclk", CLK_MOUT_APLL, CLK_MOUT_MPLL_USER_C,
+		CLK_CPU_HAS_DIV1, 0x14000, CPUCLK_LAYOUT_E4210, e3470_armclk_d),
+};
+
 static const struct samsung_cpu_clock exynos3250_cpu_clks[] __initconst = {
 	CPU_CLK(CLK_ARM_CLK, "armclk", CLK_MOUT_APLL, CLK_MOUT_MPLL_USER_C,
 		CLK_CPU_HAS_DIV1, 0x14000, CPUCLK_LAYOUT_E4210, e3250_armclk_d),
@@ -834,9 +858,25 @@ CLK_OF_DECLARE(exynos3250_cmu, "samsung,exynos3250-cmu", exynos3250_cmu_init);
  * main block's mout_mpll finds by name. Registration only for now, without
  * exynos3_core_down_clock()'s writes to the CPU power registers.
  */
+/* the APLL's settings as downstream (exynos3470_apll_pms_table_rev2) */
+static const struct samsung_pll_rate_table exynos3470_apll_rates[] __initconst = {
+	PLL_35XX_RATE(24 * MHZ, 1400000000, 175, 3, 0),
+	PLL_35XX_RATE(24 * MHZ, 1300000000, 325, 6, 0),
+	PLL_35XX_RATE(24 * MHZ, 1200000000, 200, 2, 1),
+	PLL_35XX_RATE(24 * MHZ, 1100000000, 275, 3, 1),
+	PLL_35XX_RATE(24 * MHZ, 1000000000, 250, 3, 1),
+	PLL_35XX_RATE(24 * MHZ,  900000000, 150, 2, 1),
+	PLL_35XX_RATE(24 * MHZ,  800000000, 200, 3, 1),
+	PLL_35XX_RATE(24 * MHZ,  700000000, 175, 3, 1),
+	PLL_35XX_RATE(24 * MHZ,  600000000, 200, 2, 2),
+	PLL_35XX_RATE(24 * MHZ,  500000000, 250, 3, 2),
+	PLL_35XX_RATE(24 * MHZ,  400000000, 200, 3, 2),
+	{ /* sentinel */ }
+};
+
 static const struct samsung_pll_clock exynos3470_plls[] __initconst = {
 	PLL(pll_35xx, CLK_FOUT_APLL, "fout_apll", "fin_pll",
-		APLL_LOCK, APLL_CON0, exynos3250_pll_rates),
+		APLL_LOCK, APLL_CON0, exynos3470_apll_rates),
 	PLL(pll_36xx, CLK_FOUT_VPLL, "fout_vpll", "fin_pll",
 			VPLL_LOCK, VPLL_CON0, exynos3250_vpll_rates),
 	PLL(pll_35xx, CLK_FOUT_UPLL, "fout_upll", "fin_pll",
@@ -865,6 +905,8 @@ static void __init exynos3470_cmu_init(struct device_node *np)
 	info.nr_pll_clks = ARRAY_SIZE(exynos3470_plls);
 	info.fixed_factor_clks = exynos3470_fixed_factor_clks;
 	info.nr_fixed_factor_clks = ARRAY_SIZE(exynos3470_fixed_factor_clks);
+	info.cpu_clks = exynos3470_cpu_clks;
+	info.nr_cpu_clks = ARRAY_SIZE(exynos3470_cpu_clks);
 	samsung_cmu_register_one(np, &info);
 }
 CLK_OF_DECLARE(exynos3470_cmu, "samsung,exynos3470-cmu", exynos3470_cmu_init);
