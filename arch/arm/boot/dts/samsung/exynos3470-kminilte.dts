@@ -127,6 +127,13 @@
 		mask = <0x1>;
 		value = <0x1>;
 	};
+
+	/* PS_HOLD low (PS_HOLD_CONTROL back to its reset value), as exynos-syscon-restart.dtsi */
+	poweroff: syscon-poweroff {
+		compatible = "syscon-poweroff";
+		offset = <0x330c>;
+		mask = <0x5200>;
+	};
 };
 
 /*
@@ -138,6 +145,7 @@
 	pinctrl-0 = <&sd0_clk &sd0_cmd &sd0_bus1 &sd0_bus4 &sd0_bus8>;
 	pinctrl-names = "default";
 	vmmc-supply = <&vmmc_emmc>;
+	vqmmc-supply = <&ldo4_reg>;
 	assigned-clocks = <&cmu CLK_DIV_MMC0>, <&cmu CLK_DIV_MMC0_PRE>;
 	assigned-clock-rates = <800000000>, <800000000>;
 	bus-width = <8>;
@@ -222,8 +230,11 @@
 				regulator-always-on;
 			};
 
+			/* the eMMC's (and its pads') I/O supply: 1.8 V for DDR52/HS200, 3.3 V at power up */
 			ldo4_reg: LDO4 {
 				regulator-name = "vddq_mmc";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <3300000>;
 				regulator-always-on;
 			};
 
