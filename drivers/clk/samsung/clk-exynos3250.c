@@ -827,6 +827,69 @@ static void __init exynos3250_cmu_init(struct device_node *np)
 CLK_OF_DECLARE(exynos3250_cmu, "samsung,exynos3250-cmu", exynos3250_cmu_init);
 
 /*
+ * Exynos 3470: the same register layout (the downstream kernel's regs-clock.h), except that the
+ * MPLL feeding the system is the one in the DMC block (downstream EXYNOS4270_MPLL_CON0, DMC +
+ * 0x108; S-Boot: 800 MHz), not BUS_TOP + 0xc110 (S-Boot leaves 200 MHz settings there). The main
+ * block registers APLL, VPLL and UPLL; "samsung,exynos3470-cmu-dmc" provides fout_mpll, which the
+ * main block's mout_mpll finds by name. Registration only for now, without
+ * exynos3_core_down_clock()'s writes to the CPU power registers.
+ */
+static const struct samsung_pll_clock exynos3470_plls[] __initconst = {
+	PLL(pll_35xx, CLK_FOUT_APLL, "fout_apll", "fin_pll",
+		APLL_LOCK, APLL_CON0, exynos3250_pll_rates),
+	PLL(pll_36xx, CLK_FOUT_VPLL, "fout_vpll", "fin_pll",
+			VPLL_LOCK, VPLL_CON0, exynos3250_vpll_rates),
+	PLL(pll_35xx, CLK_FOUT_UPLL, "fout_upll", "fin_pll",
+			UPLL_LOCK, UPLL_CON0, exynos3250_pll_rates),
+};
+
+/*
+ * The 3250's MPLL runs at 1600 MHz and its sclk_mpll_mif is MPLL / 2; the 3470's MPLL gives 800 MHz,
+ * which the TOP muxes take directly (downstream mout_mpll_user_top: SRC_TOP1 bit 12, no divider),
+ * as the eMMC throughput confirms. The cam/lcd block factors are left as on the 3250 (unchecked).
+ */
+static const struct samsung_fixed_factor_clock exynos3470_fixed_factor_clks[] __initconst = {
+	FFACTOR(0, "sclk_mpll_1600", "mout_mpll", 1, 1, 0),
+	FFACTOR(0, "sclk_mpll_mif", "mout_mpll", 1, 1, 0),
+	FFACTOR(0, "sclk_bpll", "fout_bpll", 1, 2, 0),
+	FFACTOR(0, "div_cam_blk_320", "sclk_mpll_1600", 1, 5, 0),
+	FFACTOR(0, "div_lcd_blk_145", "sclk_mpll_1600", 1, 11, 0),
+	FFACTOR(CLK_FIN_PLL, "fin_pll", "xusbxti", 1, 1, 0),
+};
+
+static void __init exynos3470_cmu_init(struct device_node *np)
+{
+	struct samsung_cmu_info info = cmu_info;
+
+	info.pll_clks = exynos3470_plls;
+	info.nr_pll_clks = ARRAY_SIZE(exynos3470_plls);
+	info.fixed_factor_clks = exynos3470_fixed_factor_clks;
+	info.nr_fixed_factor_clks = ARRAY_SIZE(exynos3470_fixed_factor_clks);
+	samsung_cmu_register_one(np, &info);
+}
+CLK_OF_DECLARE(exynos3470_cmu, "samsung,exynos3470-cmu", exynos3470_cmu_init);
+
+#define EXYNOS3470_DMC_MPLL_LOCK	0x0008
+#define EXYNOS3470_DMC_MPLL_CON0	0x0108
+
+static const struct samsung_pll_clock exynos3470_dmc_plls[] __initconst = {
+	PLL(pll_35xx, 1, "fout_mpll", "fin_pll",
+		EXYNOS3470_DMC_MPLL_LOCK, EXYNOS3470_DMC_MPLL_CON0, exynos3250_pll_rates),
+};
+
+static const struct samsung_cmu_info exynos3470_dmc_cmu_info __initconst = {
+	.pll_clks		= exynos3470_dmc_plls,
+	.nr_pll_clks		= ARRAY_SIZE(exynos3470_dmc_plls),
+	.nr_clk_ids		= 2,
+};
+
+static void __init exynos3470_cmu_dmc_init(struct device_node *np)
+{
+	samsung_cmu_register_one(np, &exynos3470_dmc_cmu_info);
+}
+CLK_OF_DECLARE(exynos3470_cmu_dmc, "samsung,exynos3470-cmu-dmc", exynos3470_cmu_dmc_init);
+
+/*
  * CMU DMC
  */
 
