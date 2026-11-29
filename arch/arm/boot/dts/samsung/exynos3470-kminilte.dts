@@ -43,11 +43,67 @@
 		};
 	};
 
-	/* downstream throttles from 95 C (board-kmini-power.c); cooling maps come with cpufreq */
+	/*
+	 * vdd_arm per frequency for this chip: downstream's ASV table for its fused group 5 (its log:
+	 * "VDD_ARM ASV group is 5", CPUFREQ L1-L11). 400 and 1400 MHz need adaptive body bias settings
+	 * there (ABB 10 / 0, else 255 = bypass), which mainline doesn't do: left out for now.
+	 */
+	cpu0_opp_table: opp-table-cpu {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-500000000 {
+			opp-hz = /bits/ 64 <500000000>;
+			opp-microvolt = <862500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+			opp-microvolt = <900000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-700000000 {
+			opp-hz = /bits/ 64 <700000000>;
+			opp-microvolt = <937500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			opp-microvolt = <975000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-900000000 {
+			opp-hz = /bits/ 64 <900000000>;
+			opp-microvolt = <1012500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1000000000 {
+			opp-hz = /bits/ 64 <1000000000>;
+			opp-microvolt = <1050000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1100000000 {
+			opp-hz = /bits/ 64 <1100000000>;
+			opp-microvolt = <1087500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1200000000 {
+			opp-hz = /bits/ 64 <1200000000>;
+			opp-microvolt = <1125000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1300000000 {
+			opp-hz = /bits/ 64 <1300000000>;
+			opp-microvolt = <1175000>;
+			clock-latency-ns = <160000>;
+		};
+	};
+
+	/* downstream throttles from 95 C (board-kmini-power.c) */
 	thermal-zones {
 		cpu_thermal: cpu-thermal {
 			thermal-sensors = <&tmu>;
-			polling-delay-passive = <0>;
+			polling-delay-passive = <250>;
 			polling-delay = <0>;
 
 			trips {
@@ -60,6 +116,13 @@
 					temperature = <115000>;
 					hysteresis = <0>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_alert0>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -241,8 +304,11 @@
 				regulator-always-on;
 			};
 
+			/* the ASV table's range (group 5: 850 mV at 400 MHz .. 1312.5 mV at 1500 MHz) */
 			buck2_reg: BUCK2 {
 				regulator-name = "vdd_arm";
+				regulator-min-microvolt = <850000>;
+				regulator-max-microvolt = <1312500>;
 				regulator-always-on;
 			};
 
@@ -370,4 +436,21 @@
 &tmu {
 	/* its supply (vtmu) unknown: downstream doesn't name one, the rails are on anyway */
 	status = "okay";
+};
+
+&cpu0 {
+	cpu-supply = <&buck2_reg>;
+	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+&cpu1 {
+	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+&cpu2 {
+	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+&cpu3 {
+	operating-points-v2 = <&cpu0_opp_table>;
 };
