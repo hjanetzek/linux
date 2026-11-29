@@ -124,19 +124,22 @@
 };
 
 /*
- * the eMMC: 8 bit, downstream's sample/drive phases (sdr_timing 0x03020000, ddr 0x03030002).
- * High speed (50 MHz) fails the bus width test (-EIO) so far: 25 MHz legacy timing until the
- * phases (and the real CIU clock) are sorted out.
+ * the eMMC: 8 bit, as downstream: sclk_mmc0 800 MHz (MPLL), CIU divider 3 (200 MHz), CLKSEL
+ * sdr_timing 0x03020000 (drive 2, sample 0), ddr_timing 0x03030002 (drive 3, sample 2). The
+ * driver puts the first timing cell into the sample field, the second into drive.
  */
 &mshc_0 {
 	pinctrl-0 = <&sd0_clk &sd0_cmd &sd0_bus1 &sd0_bus4 &sd0_bus8>;
 	pinctrl-names = "default";
 	vmmc-supply = <&vmmc_emmc>;
+	assigned-clocks = <&cmu CLK_DIV_MMC0>, <&cmu CLK_DIV_MMC0_PRE>;
+	assigned-clock-rates = <800000000>, <800000000>;
 	bus-width = <8>;
 	non-removable;
-	max-frequency = <25000000>;
-	samsung,dw-mshc-ciu-div = <1>;
-	samsung,dw-mshc-sdr-timing = <2 0>;
-	samsung,dw-mshc-ddr-timing = <3 2>;
+	cap-mmc-highspeed;
+	max-frequency = <52000000>;
+	samsung,dw-mshc-ciu-div = <3>;
+	samsung,dw-mshc-sdr-timing = <0 2>;
+	samsung,dw-mshc-ddr-timing = <2 3>;
 	status = "okay";
 };
