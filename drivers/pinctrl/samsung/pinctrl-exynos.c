@@ -411,6 +411,30 @@ static void exynos_eint_set_filter(struct samsung_pin_bank *bank, int filter)
  * exynos_eint_gpio_init() - setup handling of external gpio interrupts.
  * @d: driver data of samsung pinctrl driver.
  */
+/*
+ * Exynos 3470 (Galaxy S5 mini): S-Boot can leave EINTs unmasked and pending. Once the summary
+ * interrupt is requested, it fires for good (the handler returns IRQ_HANDLED when the service
+ * register shows no group), and the boot hangs in the pinctrl probe. Mask all EINTs of the
+ * banks and clear them before that; requesting an interrupt unmasks its line as usual.
+ */
+static void __init exynos_eint_quiesce(struct samsung_pinctrl_drv_data *d, int type,
+				       const struct exynos_irq_chip *chip)
+{
+	struct samsung_pin_bank *bank = d->pin_banks;
+	int i;
+
+	if (!of_device_is_compatible(d->dev->of_node, "samsung,exynos3470-pinctrl"))
+		return;
+	for (i = 0; i < d->nr_banks; ++i, ++bank) {
+		u32 all = BIT(bank->nr_pins) - 1;
+
+		if (bank->eint_type != type || bank->eint_mask_offset)
+			continue;
+		writel(all, bank->eint_base + chip->eint_mask + bank->eint_offset);
+		writel(all, bank->eint_base + chip->eint_pend + bank->eint_offset);
+	}
+}
+
 __init int exynos_eint_gpio_init(struct samsung_pinctrl_drv_data *d)
 {
 	struct samsung_pin_bank *bank;
@@ -423,6 +447,7 @@ __init int exynos_eint_gpio_init(struct samsung_pinctrl_drv_data *d)
 		return -EINVAL;
 	}
 
+	exynos_eint_quiesce(d, EINT_TYPE_GPIO, &exynos_gpio_irq_chip);
 	ret = devm_request_irq(dev, d->irq, exynos_eint_gpio_irq,
 					0, dev_name(dev), d);
 	if (ret) {
@@ -789,6 +814,8 @@ __init int exynos_eint_wkup_init(struct samsung_pinctrl_drv_data *d)
 	}
 	if (!wkup_np)
 		return -ENODEV;
+
+	exynos_eint_quiesce(d, EINT_TYPE_WKUP, irq_chip);
 
 	bank = d->pin_banks;
 	for (i = 0; i < d->nr_banks; ++i, ++bank) {
