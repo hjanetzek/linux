@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Samsung Galaxy S5 mini (SM-G800F, kminilte), bring-up: one CPU, the bootloader's splash framebuffer
+ * as simple-framebuffer, the kernel log into the RAM the downstream kernel's persistent_ram uses
+ * (earlycon=ramcon,0xb0000000: TWRP with the downstream kernel shows it as /proc/last_kmsg).
+ * The bootloader (S-Boot) passes the memory and its command line as ATAGs (ARM_ATAG_DTB_COMPAT) and
+ * ignores the boot image's command line.
+ */
+
+/dts-v1/;
+#include "exynos3470.dtsi"
+
+/ {
+	model = "Samsung Galaxy S5 mini (SM-G800F)";
+	compatible = "samsung,kminilte", "samsung,exynos3470", "samsung,exynos3";
+	chassis-type = "handset";
+
+	/* the bootloader's ATAG_MEM: 5x 256 MB from 0x80000000, 0x0fc00000 at 0xd0000000 */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x50000000>,
+		      <0xd0000000 0x0fc00000>;
+	};
+
+	chosen {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel maxcpus=1 clk_ignore_unused pd_ignore_unused console=tty0";
+
+		/* the bootloader's splash (downstream s3cfb.bootloaderfb=0x9ec00000: 720x1280, 32 bpp) */
+		framebuffer0: framebuffer@9ec00000 {
+			compatible = "simple-framebuffer";
+			reg = <0x9ec00000 (720 * 1280 * 4)>;
+			width = <720>;
+			height = <1280>;
+			stride = <(720 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		framebuffer@9ec00000 {
+			reg = <0x9ec00000 0x400000>;
+			no-map;
+		};
+
+		/* the downstream kernel's persistent_ram (ram_console): our log for TWRP's last_kmsg */
+		ramconsole@b0000000 {
+			reg = <0xb0000000 0x200000>;
+			no-map;
+		};
+	};
+};
