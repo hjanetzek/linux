@@ -138,6 +138,8 @@ static void kminilte_wdt_arm(void)
 	volatile unsigned int *wdt = (volatile unsigned int *)0x10060000;	/* WTCON, WTDAT, WTCNT */
 
 	*gate |= 1 << 14;		/* the watchdog's clock (aclk_100, 100 MHz) */
+	/* the USB OTG controller's and PHY's gate (CLKGATE_IP_FSYS bit 13), for dwc2 with a fixed clock */
+	*(volatile unsigned int *)0x1003c940 |= 1 << 13;
 	wdt[0] = 0;
 	wdt[1] = 0xffff;
 	wdt[2] = 0xffff;

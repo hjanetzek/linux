@@ -26,7 +26,7 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel maxcpus=1 clk_ignore_unused pd_ignore_unused console=tty0";
+		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel panic=10 deferred_probe_timeout=5 maxcpus=1 clk_ignore_unused pd_ignore_unused console=seclog console=tty0 fbcon=font:TER16x32";
 
 		/* the bootloader's splash (downstream s3cfb.bootloaderfb=0x9ec00000: 720x1280, 32 bpp) */
 		framebuffer0: framebuffer@9ec00000 {
@@ -44,15 +44,50 @@
 		#size-cells = <1>;
 		ranges;
 
+		/* Samsung's sec_log (magic and index in the page below 0x86000000, the 2 MB ring): seclog */
+		seclog@85fff000 {
+			reg = <0x85fff000 0x201000>;
+			no-map;
+		};
+
 		framebuffer@9ec00000 {
 			reg = <0x9ec00000 0x400000>;
 			no-map;
 		};
 
-		/* the downstream kernel's persistent_ram (ram_console): our log for TWRP's last_kmsg */
-		ramconsole@b0000000 {
+		/*
+		 * The downstream kernel's persistent_ram (ram_console): pstore's console zone at its start
+		 * (the same "DBGC" header), so TWRP with the downstream kernel shows our log as last_kmsg
+		 * after a warm reset. earlycon=ramcon writes the first moments there too.
+		 */
+		ramoops@b0000000 {
+			compatible = "ramoops";
 			reg = <0xb0000000 0x200000>;
+			console-size = <0x200000>;
+			record-size = <0>;
+			pmsg-size = <0>;
+			ftrace-size = <0>;
 			no-map;
 		};
+	};
+};
+
+&exynos_usbphy {
+	status = "okay";
+};
+
+/* USB networking (the initramfs' configfs gadget) */
+&hsotg {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+/* reboot and panic=: the PMU's SWRESET, as the downstream kernel resets (a warm reset: the RAM keeps the log) */
+&pmu_system_controller {
+	reboot: syscon-reboot {
+		compatible = "syscon-reboot";
+		offset = <0x400>;
+		mask = <0x1>;
+		value = <0x1>;
 	};
 };

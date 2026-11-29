@@ -82,6 +82,16 @@
 			reg = <0x10000000 0x100>;
 		};
 
+		/*
+		 * Only as a syscon for the USB PHY's isolation bit (0x704), as the downstream kernel writes
+		 * it: not exynos-pmu (its probe writes many more PMU registers; reading 0x10020000 itself
+		 * gave a bus error through /dev/mem)
+		 */
+		pmu_system_controller: system-controller@10020000 {
+			compatible = "samsung,exynos3470-pmu", "simple-mfd", "syscon";
+			reg = <0x10020000 0x4000>;
+		};
+
 		timer@10050000 {
 			compatible = "samsung,exynos3250-mct", "samsung,exynos4210-mct";
 			reg = <0x10050000 0x800>;
@@ -95,6 +105,29 @@
 				     <GIC_SPI 228 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&fin_pll>, <&fin_pll>;
 			clock-names = "fin_pll", "mct";
+		};
+
+		hsotg: usb@12480000 {
+			compatible = "samsung,s3c6400-hsotg";
+			reg = <0x12480000 0x20000>;
+			interrupts = <GIC_SPI 141 IRQ_TYPE_LEVEL_HIGH>;
+			/* the OTG gate (CLKGATE_IP_FSYS bit 13), set by the bring-up code until a clock driver */
+			clocks = <&fin_pll>;
+			clock-names = "otg";
+			phys = <&exynos_usbphy 0>;
+			phy-names = "usb2-phy";
+			status = "disabled";
+		};
+
+		exynos_usbphy: usb-phy@125b0000 {
+			compatible = "samsung,exynos3250-usb2-phy";
+			reg = <0x125b0000 0x100>;
+			samsung,pmureg-phandle = <&pmu_system_controller>;
+			/* "ref": XUSBXTI, 24 MHz, as the downstream kernel's ext_xtal */
+			clocks = <&fin_pll>, <&fin_pll>;
+			clock-names = "phy", "ref";
+			#phy-cells = <1>;
+			status = "disabled";
 		};
 
 		gic: interrupt-controller@10481000 {
