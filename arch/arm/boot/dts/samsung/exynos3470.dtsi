@@ -197,6 +197,16 @@
 			status = "disabled";
 		};
 
+		tmu: tmu@100c0000 {
+			compatible = "samsung,exynos3470-tmu";
+			reg = <0x100c0000 0x100>;
+			interrupts = <GIC_SPI 216 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu CLK_TMU_APBIF>;
+			clock-names = "tmu_apbif";
+			#thermal-sensor-cells = <0>;
+			status = "disabled";
+		};
+
 		/* dw_mmc channel 0 (the eMMC), as the 3250's mshc_0 (downstream: S3C_PA_HSMMC0, SPI 142, no SMU) */
 		mshc_0: mmc@12510000 {
 			compatible = "samsung,exynos5420-dw-mshc";

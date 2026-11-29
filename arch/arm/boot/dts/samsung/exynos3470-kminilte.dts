@@ -11,6 +11,7 @@
 #include "exynos3470.dtsi"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/thermal/thermal.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 
 / {
@@ -39,6 +40,28 @@
 			height = <1280>;
 			stride = <(720 * 4)>;
 			format = "a8r8g8b8";
+		};
+	};
+
+	/* downstream throttles from 95 C (board-kmini-power.c); cooling maps come with cpufreq */
+	thermal-zones {
+		cpu_thermal: cpu-thermal {
+			thermal-sensors = <&tmu>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+
+			trips {
+				cpu_alert0: cpu-alert-0 {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+				cpu_crit0: cpu-crit-0 {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
 		};
 	};
 
@@ -342,4 +365,9 @@
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 	};
+};
+
+&tmu {
+	/* its supply (vtmu) unknown: downstream doesn't name one, the rails are on anyway */
+	status = "okay";
 };
