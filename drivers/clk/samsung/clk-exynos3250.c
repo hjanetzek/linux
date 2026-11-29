@@ -553,9 +553,10 @@ static const struct samsung_gate_clock gate_clks[] __initconst = {
 		GATE_SCLK_FSYS, 0, CLK_SET_RATE_PARENT, 0),
 
 	/* GATE_SCLK_PERIL */
-	GATE(CLK_SCLK_I2S, "sclk_i2s", "div_i2s",
+	/* "_top": the 3470 has an Exynos 4 style AUDSS, whose gates are named sclk_i2s/sclk_pcm */
+	GATE(CLK_SCLK_I2S, "sclk_i2s_top", "div_i2s",
 		GATE_SCLK_PERIL, 18, CLK_SET_RATE_PARENT, 0),
-	GATE(CLK_SCLK_PCM, "sclk_pcm", "div_pcm",
+	GATE(CLK_SCLK_PCM, "sclk_pcm_top", "div_pcm",
 		GATE_SCLK_PERIL, 16, CLK_SET_RATE_PARENT, 0),
 	GATE(CLK_SCLK_SPI1, "sclk_spi1", "div_spi1_pre",
 		GATE_SCLK_PERIL, 7, CLK_SET_RATE_PARENT, 0),
