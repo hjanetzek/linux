@@ -114,6 +114,14 @@
 		interrupt-controller;
 		#interrupt-cells = <2>;
 	};
+
+	/* the PMIC's I2C (downstream PMIC_I2C_SDA0/SCL0) */
+	i2c0_bus: i2c0-bus-pins {
+		samsung,pins = "gpd1-0", "gpd1-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <EXYNOS4_PIN_DRV_LV1>;
+	};
 };
 
 &pinctrl_1 {

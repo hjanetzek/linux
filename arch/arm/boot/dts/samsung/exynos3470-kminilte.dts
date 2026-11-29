@@ -149,3 +149,10 @@
 	samsung,dw-mshc-ddr-timing = <2 3>;
 	status = "okay";
 };
+
+/* the PMIC (S2MPU01, 0x66), not described yet: read-only from user space for now */
+&i2c_0 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <100000>;
+	status = "okay";
+};
