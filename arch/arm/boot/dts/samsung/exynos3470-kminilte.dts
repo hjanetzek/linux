@@ -10,6 +10,7 @@
 /dts-v1/;
 #include "exynos3470.dtsi"
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 
 / {
@@ -38,6 +39,43 @@
 			height = <1280>;
 			stride = <(720 * 4)>;
 			format = "a8r8g8b8";
+		};
+	};
+
+	/* the keys, as downstream board-kmini-input.c (power through the PMIC's ONOB line) */
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&key_power &key_home &key_volume>;
+		pinctrl-names = "default";
+
+		key-power {
+			label = "Power";
+			gpios = <&gpx0 7 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_POWER>;
+			debounce-interval = <10>;
+			wakeup-source;
+		};
+
+		key-home {
+			label = "Home";
+			gpios = <&gpx0 1 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_HOMEPAGE>;
+			debounce-interval = <10>;
+			wakeup-source;
+		};
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&gpx1 4 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <10>;
+		};
+
+		key-volume-down {
+			label = "Volume Down";
+			gpios = <&gpx1 5 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <10>;
 		};
 	};
 
@@ -283,5 +321,25 @@
 				regulator-always-on;
 			};
 		};
+	};
+};
+
+&pinctrl_1 {
+	key_power: key-power-pins {
+		samsung,pins = "gpx0-7";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	key_home: key-home-pins {
+		samsung,pins = "gpx0-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
+	key_volume: key-volume-pins {
+		samsung,pins = "gpx1-4", "gpx1-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 	};
 };
