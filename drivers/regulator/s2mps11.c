@@ -2132,8 +2132,7 @@ static const struct regulator_desc s2mpu05_regulators[] = {
  * S2MPU01A (Exynos 3470, Galaxy S5 mini). The control registers' mode field (bits 7:6) is 1 for
  * "on while PWREN is high" (the bootloader leaves several LDOs so) and 3 for "on": both count as
  * enabled, and enabling writes 3 only to a regulator that is off, so that the bootloader's modes
- * stay as they are. BUCK1-4 (MIF, ARM, INT, G3D) are set through the DVS registers downstream:
- * read-only here until that is implemented.
+ * stay as they are. BUCK1-4 (MIF, ARM, INT, G3D) go through the DVS table (below).
  */
 static int s2mpu01a_is_enabled(struct regulator_dev *rdev)
 {
@@ -2168,10 +2167,84 @@ static const struct regulator_ops s2mpu01a_ops = {
 	.set_voltage_sel	= regulator_set_voltage_sel_regmap,
 };
 
+/*
+ * BUCK1-4 through the DVS table, as downstream: 4 x 8 entries, addressed by DVS_PTR (bits 4:3 the
+ * buck, 2:0 the entry), data in DVS_DATA; DVS_SEL = 1 makes the PMIC use the table instead of
+ * BxCTRL2. Downstream writes entry 1 only; S-Boot leaves entries 1-7 of BUCK2-4 at 1.0 V and
+ * entry 0 at 1.1 V. Which entry the PMIC uses isn't documented, so every write goes to all eight,
+ * and reads take entry 1.
+ */
+static DEFINE_MUTEX(s2mpu01a_dvs_lock);
+
+static int s2mpu01a_dvs_write(struct regmap *map, unsigned int buck, unsigned int sel)
+{
+	unsigned int e;
+	int ret;
+
+	for (e = 0; e < 8; e++) {
+		ret = regmap_write(map, S2MPU01A_REG_DVS_PTR, (buck << 3) | e);
+		if (!ret)
+			ret = regmap_write(map, S2MPU01A_REG_DVS_DATA, sel);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+static int s2mpu01a_dvs_get_voltage_sel(struct regulator_dev *rdev)
+{
+	unsigned int buck = rdev_get_id(rdev) - S2MPU01A_BUCK1, val;
+	int ret;
+
+	mutex_lock(&s2mpu01a_dvs_lock);
+	ret = regmap_write(rdev->regmap, S2MPU01A_REG_DVS_PTR, (buck << 3) | 1);
+	if (!ret)
+		ret = regmap_read(rdev->regmap, S2MPU01A_REG_DVS_DATA, &val);
+	mutex_unlock(&s2mpu01a_dvs_lock);
+
+	return ret ? ret : val & S2MPU01A_BUCK_VSEL_MASK;
+}
+
+static int s2mpu01a_dvs_set_voltage_sel(struct regulator_dev *rdev, unsigned int sel)
+{
+	int ret;
+
+	mutex_lock(&s2mpu01a_dvs_lock);
+	ret = s2mpu01a_dvs_write(rdev->regmap, rdev_get_id(rdev) - S2MPU01A_BUCK1, sel);
+	mutex_unlock(&s2mpu01a_dvs_lock);
+
+	return ret;
+}
+
+/* table mode with each buck's current voltage (BxCTRL2) in all its entries: nothing changes */
+static int s2mpu01a_dvs_init(struct device *dev, struct regmap *map)
+{
+	unsigned int buck, val, sel;
+	int ret;
+
+	ret = regmap_read(map, S2MPU01A_REG_DVS_SEL, &sel);
+	if (ret)
+		return ret;
+	for (buck = 0; buck < 4; buck++) {
+		ret = regmap_read(map, S2MPU01A_REG_B1CTRL2 + buck * 2, &val);
+		if (!ret)
+			ret = s2mpu01a_dvs_write(map, buck, val);
+		if (ret)
+			return ret;
+		dev_info(dev, "BUCK%u: DVS entries set to 0x%02x (DVS_SEL was %u)\n", buck + 1, val, sel);
+	}
+
+	return regmap_write(map, S2MPU01A_REG_DVS_SEL, 1);
+}
+
 static const struct regulator_ops s2mpu01a_buck_dvs_ops = {
 	.list_voltage		= regulator_list_voltage_linear,
+	.map_voltage		= regulator_map_voltage_linear,
 	.is_enabled		= s2mpu01a_is_enabled,
-	.get_voltage_sel	= regulator_get_voltage_sel_regmap,
+	.get_voltage_sel	= s2mpu01a_dvs_get_voltage_sel,
+	.set_voltage_sel	= s2mpu01a_dvs_set_voltage_sel,
+	.set_voltage_time_sel	= regulator_set_voltage_time_sel,
 };
 
 #define regulator_desc_s2mpu01a_ldo(num, reg, step) {		\
@@ -2198,6 +2271,7 @@ static const struct regulator_ops s2mpu01a_buck_dvs_ops = {
 
 #define regulator_desc_s2mpu01a_buck(num, ops_, min, step) {	\
 	.name		= "BUCK"#num,				\
+	.ramp_delay	= 12000,				\
 	.id		= S2MPU01A_BUCK##num,			\
 	.of_match	= of_match_ptr("BUCK"#num),		\
 	.regulators_node = of_match_ptr("regulators"),		\
@@ -2368,6 +2442,12 @@ static int s2mps11_pmic_probe(struct platform_device *pdev)
 	device_set_of_node_from_dev(&pdev->dev, pdev->dev.parent);
 
 	platform_set_drvdata(pdev, s2mps11);
+
+	if (s2mps11->dev_type == S2MPU01A) {
+		ret = s2mpu01a_dvs_init(&pdev->dev, iodev->regmap_pmic);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret, "DVS init failed\n");
+	}
 
 	config.dev = &pdev->dev;
 	config.regmap = iodev->regmap_pmic;
