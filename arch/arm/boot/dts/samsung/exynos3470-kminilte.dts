@@ -195,6 +195,89 @@
 		};
 	};
 
+	/* the mic bias supplies (downstream GPIO_MAIN/SUB_MIC_BIAS_EN, GPM4(7)/(6)) */
+	main_mic_bias: regulator-main-mic-bias {
+		compatible = "regulator-fixed";
+		regulator-name = "MAIN_MICBIAS";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&gpm4 7 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	sub_mic_bias: regulator-sub-mic-bias {
+		compatible = "regulator-fixed";
+		regulator-name = "SUB_MICBIAS";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&gpm4 6 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	/* the sound card: I2S0 <-> WM1811 AIF1, routing as downstream universal222ap_wm1811.c */
+	sound {
+		compatible = "samsung,midas-audio";
+		model = "Galaxy S5 mini";
+		mic-bias-supply = <&main_mic_bias>;
+		submic-bias-supply = <&sub_mic_bias>;
+		audio-routing = "HP", "HPOUT1L",
+				"HP", "HPOUT1R",
+				"SPK", "SPKOUTLN",
+				"SPK", "SPKOUTLP",
+				"SPK", "SPKOUTRN",
+				"SPK", "SPKOUTRP",
+				"RCV", "HPOUT2N",
+				"RCV", "HPOUT2P",
+				"LINE", "LINEOUT2N",
+				"LINE", "LINEOUT2P",
+				"IN2LN", "Main Mic",
+				"IN1LP", "Headset Mic",
+				"IN1LN", "Headset Mic",
+				"IN1RP", "Sub Mic",
+				"IN1RN", "Sub Mic",
+				/*
+				 * the codec's mic bias as a supply (mainline DAPM: sink, source; downstream
+				 * 3.4 had MICBIAS as the sink); the Main/Sub Mic GPIO bias regulators come
+				 * from the machine driver's routes
+				 */
+				"Main Mic", "MICBIAS1",
+				"Sub Mic", "MICBIAS1",
+				"Headset Mic", "MICBIAS2";
+
+		cpu {
+			sound-dai = <&i2s0 0>;
+		};
+
+		codec {
+			sound-dai = <&wm1811>;
+		};
+	};
+
+	/* the codec's fixed supplies (downstream board-kmini-audio.c: always on, no GPIO) */
+	vdd_1v8_codec: regulator-codec-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "VDD_1.8V";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	dc_5v_codec: regulator-codec-5v {
+		compatible = "regulator-fixed";
+		regulator-name = "DC_5V";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+	};
+
+	vdd_3v3_codec: regulator-codec-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "VDD_3.3V";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
 	/* the eMMC's power switch (downstream MMC_PWR_EN, GPK0(2)) */
 	vmmc_emmc: regulator-emmc {
 		compatible = "regulator-fixed";
@@ -565,4 +648,50 @@
 		output-low;
 		line-name = "tsp-ta";
 	};
+};
+
+/*
+ * The codec: WM1811 at 0x1a on I2C1, interrupt EINT14 = GPX1(6), LDO1 enable GPM0(7) (DCVDD/AVDD1
+ * from its own LDOs); GPIO and mic bias settings as downstream's wm1811_platform_data
+ */
+&i2c_1 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <100000>;
+	status = "okay";
+
+	wm1811: audio-codec@1a {
+		compatible = "wlf,wm1811";
+		reg = <0x1a>;
+		/* MCLK1: the SoC's CLKOUT pin with XUSBXTI, 24 MHz (downstream: clkout parent xusbxti) */
+		clocks = <&pmu_system_controller 0>;
+		clock-names = "MCLK1";
+		/* CLKOUT's mux as S-Boot leaves it doesn't match a known parent: XUSBXTI explicitly */
+		assigned-clocks = <&pmu_system_controller 0>;
+		assigned-clock-parents = <&cmu CLK_FIN_PLL>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		interrupt-parent = <&gpx1>;
+		interrupts = <6 IRQ_TYPE_LEVEL_HIGH>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		#sound-dai-cells = <0>;
+
+		wlf,gpio-cfg = <0x3 0x0 0x0 0x0 0x0 0x0 0x0 0x8100 0x100 0x100 0x100>;
+		wlf,micbias-cfg = <0x2f 0x2f>;
+		wlf,lineout1-feedback;
+		wlf,ldoena-always-driven;
+
+		AVDD2-supply = <&vdd_1v8_codec>;
+		CPVDD-supply = <&vdd_1v8_codec>;
+		DBVDD1-supply = <&vdd_1v8_codec>;
+		DBVDD2-supply = <&vdd_1v8_codec>;
+		DBVDD3-supply = <&vdd_3v3_codec>;
+		SPKVDD1-supply = <&dc_5v_codec>;
+		SPKVDD2-supply = <&dc_5v_codec>;
+		wlf,ldo1ena-gpios = <&gpm0 7 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&i2s0 {
+	status = "okay";
 };

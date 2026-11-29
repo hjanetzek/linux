@@ -7,6 +7,7 @@
  */
 
 #include <dt-bindings/clock/exynos3250.h>
+#include <dt-bindings/clock/exynos-audss-clk.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/gpio/gpio.h>
@@ -21,6 +22,7 @@
 		/* the pinctrl driver picks the bank set by this index */
 		pinctrl0 = &pinctrl_0;
 		pinctrl1 = &pinctrl_1;
+		pinctrl2 = &pinctrl_2;
 	};
 
 	cpus {
@@ -139,6 +141,10 @@
 		pmu_system_controller: system-controller@10020000 {
 			compatible = "samsung,exynos3470-pmu", "simple-mfd", "syscon";
 			reg = <0x10020000 0x4000>;
+			/* CLKOUT (PMU_DEBUG): source 9 is XUSBXTI on the 3470 (downstream clock-exynos3470.c) */
+			clock-names = "clkout9";
+			clocks = <&cmu CLK_FIN_PLL>;
+			#clock-cells = <1>;
 
 			/* MIPI PHY control at PMU + 0x710 (downstream EXYNOS3_MIPI_PHY_CONTROL) */
 			mipi_phy: mipi-phy {
@@ -299,6 +305,75 @@
 			pinctrl-0 = <&i2c3_bus>;
 			#address-cells = <1>;
 			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c_1: i2c@13870000 {
+			compatible = "samsung,s3c2440-i2c";
+			reg = <0x13870000 0x100>;
+			interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu CLK_I2C1>;
+			clock-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c1_bus>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		/* the audio block's pins: gpz (downstream EXYNOS4_PA_GPIO3), as the 4x12's pinctrl_2 */
+		pinctrl_2: pinctrl@3860000 {
+			compatible = "samsung,exynos3470-pinctrl";
+			reg = <0x03860000 0x1000>;
+		};
+
+		pdma0: dma-controller@12680000 {
+			compatible = "arm,pl330", "arm,primecell";
+			reg = <0x12680000 0x1000>;
+			interrupts = <GIC_SPI 138 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu CLK_PDMA0>;
+			clock-names = "apb_pclk";
+			#dma-cells = <1>;
+		};
+
+		pdma1: dma-controller@12690000 {
+			compatible = "arm,pl330", "arm,primecell";
+			reg = <0x12690000 0x1000>;
+			interrupts = <GIC_SPI 139 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu CLK_PDMA1>;
+			clock-names = "apb_pclk";
+			#dma-cells = <1>;
+		};
+
+		/*
+		 * The audio subsystem as the Exynos 4's (downstream: exynos_device_audss, I2S0 at
+		 * 0x03830000, SPI 124). Root clock fin_pll only: no EPLL/sclk_audio in the CMU yet;
+		 * the codec is the bus clock master.
+		 */
+		clock_audss: clock-controller@3810000 {
+			compatible = "samsung,exynos4210-audss-clock";
+			reg = <0x03810000 0x0c>;
+			#clock-cells = <1>;
+			clocks = <&cmu CLK_FIN_PLL>;
+			clock-names = "pll_ref";
+		};
+
+		i2s0: i2s@3830000 {
+			compatible = "samsung,s5pv210-i2s";
+			reg = <0x03830000 0x100>;
+			clocks = <&clock_audss EXYNOS_I2S_BUS>,
+				 <&clock_audss EXYNOS_DOUT_AUD_BUS>,
+				 <&clock_audss EXYNOS_SCLK_I2S>;
+			clock-names = "iis", "i2s_opclk0", "i2s_opclk1";
+			#clock-cells = <1>;
+			clock-output-names = "i2s_cdclk0";
+			/* the 3470's PDMA0 peripheral list (downstream dma.c): I2S0 TX 12, RX 11, TX-sec 10 */
+			dmas = <&pdma0 12>, <&pdma0 11>, <&pdma0 10>;
+			dma-names = "tx", "rx", "tx-sec";
+			samsung,idma-addr = <0x03000000>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2s0_bus>;
+			#sound-dai-cells = <1>;
 			status = "disabled";
 		};
 
