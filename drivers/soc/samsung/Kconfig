@@ -37,6 +37,15 @@ config EXYNOS_USI
 	  This driver allows one to configure USI for desired protocol, which
 	  is usually done in USI node in Device Tree.
 
+config EXYNOS3470_ABB
+	tristate "Exynos 3470 ARM adaptive body bias"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on CPU_FREQ
+	select MFD_SYSCON
+	help
+	  The ARM cores' body bias on the Exynos 3470, switched with the CPU
+	  frequency: a forward bias at the top levels (1400 MHz), bypass below.
+
 config EXYNOS_PMU
 	bool "Exynos PMU controller driver" if COMPILE_TEST
 	depends on ARCH_EXYNOS || ((ARM || ARM64) && COMPILE_TEST)
