@@ -31,6 +31,7 @@ struct ea8061v {
 	struct backlight_device *bl;
 	bool prepared;
 	bool display_off;	/* blanked through the backlight (bl_power) while prepared */
+	unsigned int sent_level;	/* the brightness level the panel has */
 };
 
 static inline struct ea8061v *to_ea8061v(struct drm_panel *panel)
@@ -235,7 +236,8 @@ static int ea8061v_prepare(struct drm_panel *panel)
 	ea8061v_write(&ctx, seq_err_fg_output_set2);
 	ea8061v_write(&ctx, seq_dsi_err_out);
 	ea8061v_write(&ctx, seq_level3_lock);
-	ea8061v_brightness(&ctx, ea8061v_level(ea));
+	ea->sent_level = ea8061v_level(ea);
+	ea8061v_brightness(&ctx, ea->sent_level);
 	ea8061v_write(&ctx, seq_sleep_out);
 	mipi_dsi_msleep(&ctx, 120);
 
@@ -267,8 +269,12 @@ static int ea8061v_disable(struct drm_panel *panel)
 	struct ea8061v *ea = to_ea8061v(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = ea->dsi };
 
-	ea8061v_write(&ctx, seq_display_off);
-	mipi_dsi_msleep(&ctx, 35);
+	/* the backlight's disable (before this) may have switched it off already */
+	if (!ea->display_off) {
+		ea8061v_write(&ctx, seq_display_off);
+		mipi_dsi_msleep(&ctx, 35);
+		ea->display_off = true;
+	}
 
 	return ctx.accum_err;
 }
@@ -310,7 +316,16 @@ static int ea8061v_bl_update_status(struct backlight_device *bl)
 		return ctx.accum_err;
 	}
 
-	ea8061v_brightness(&ctx, ea8061v_level(ea));
+	/*
+	 * DCS commands only for a change: each one goes out between the video
+	 * frames and may time out, and the DRM core enables and disables the
+	 * backlight around every panel enable/disable (the level is the one
+	 * prepare() sent)
+	 */
+	if (ea8061v_level(ea) != ea->sent_level) {
+		ea->sent_level = ea8061v_level(ea);
+		ea8061v_brightness(&ctx, ea->sent_level);
+	}
 	if (ea->display_off) {
 		ea8061v_write(&ctx, seq_display_on);
 		ea->display_off = false;
