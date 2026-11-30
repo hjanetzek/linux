@@ -99,6 +99,13 @@
 			opp-microvolt = <1175000>;
 			clock-latency-ns = <160000>;
 		};
+
+		/* with the ARM body bias forward (ABB X060, the abb node below): rev2 ASV group 5 */
+		opp-1400000000 {
+			opp-hz = /bits/ 64 <1400000000>;
+			opp-microvolt = <1250000>;
+			clock-latency-ns = <160000>;
+		};
 	};
 
 	/* downstream's throttling (board-kmini-power.c): 95/100/105/110 C -> 1300/1200/1100/1000 MHz */
@@ -345,6 +352,16 @@
 		constant-charge-voltage-max-microvolt = <4375000>;
 		precharge-current-microamp = <450000>;
 		precharge-upper-limit-microvolt = <3500000>;
+	};
+
+	/*
+	 * The ARM cores' adaptive body bias (PMU ABB_ARM): downstream's rev2 table for ASV
+	 * group 5: X060 (code 0) from 1400 MHz on, bypass (255) below
+	 */
+	abb-arm {
+		compatible = "samsung,exynos3470-abb-arm";
+		samsung,pmu-syscon = <&pmu_system_controller>;
+		samsung,abb-arm-codes = <0 255>, <1400000 0>;
 	};
 
 	wlan_pwrseq: wlan-pwrseq {
