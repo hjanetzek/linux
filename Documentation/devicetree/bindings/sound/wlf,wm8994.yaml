@@ -86,6 +86,20 @@ properties:
       Two MICBIAS register values for WM1811 or WM8958.  If absent the register
       defaults will be used.
 
+  wlf,jd-ext-cap:
+    type: boolean
+    description:
+      WM1811 only. The jack detect circuit has an external capacitor: MICBIAS2
+      is kept on while a jack is inserted and mic detection runs on it.
+
+  wlf,micd-lvl-sel:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xff
+    description:
+      WM1811 or WM8958. The MICD_LVL_SEL field of MIC_DETECT_1: which
+      impedance levels the mic detection reports (button levels). If absent
+      the driver default (0x41) is used.
+
   wlf,ldo1ena-gpios:
     maxItems: 1
     description:

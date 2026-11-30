@@ -261,6 +261,7 @@ static int wm8994_set_pdata_from_of(struct wm8994 *wm8994)
 {
 	struct device_node *np = wm8994->dev->of_node;
 	struct wm8994_pdata *pdata = &wm8994->pdata;
+	u32 val;
 	int i;
 
 	if (!np)
@@ -287,6 +288,11 @@ static int wm8994_set_pdata_from_of(struct wm8994 *wm8994)
 	pdata->spkmode_pu = of_property_read_bool(np, "wlf,spkmode-pu");
 
 	pdata->csnaddr_pd = of_property_read_bool(np, "wlf,csnaddr-pd");
+
+	pdata->jd_ext_cap = of_property_read_bool(np, "wlf,jd-ext-cap");
+
+	if (!of_property_read_u32(np, "wlf,micd-lvl-sel", &val))
+		pdata->micd_lvl_sel = val;
 
 	return 0;
 }
