@@ -14,7 +14,14 @@ allOf:
 
 properties:
   compatible:
-    const: samsung,midas-audio
+    oneOf:
+      - const: samsung,midas-audio
+      - items:
+          - const: samsung,kminilte-audio
+          - const: samsung,midas-audio
+        description:
+          Galaxy S5 mini (Exynos 3470); 16-bit samples only, 24 bits come out
+          garbled on its I2S
 
   cpu:
     type: object

@@ -216,7 +216,7 @@
 
 	/* the sound card: I2S0 <-> WM1811 AIF1, routing as downstream universal222ap_wm1811.c */
 	sound {
-		compatible = "samsung,midas-audio";
+		compatible = "samsung,kminilte-audio", "samsung,midas-audio";
 		model = "Galaxy S5 mini";
 		mic-bias-supply = <&main_mic_bias>;
 		submic-bias-supply = <&sub_mic_bias>;
@@ -678,6 +678,9 @@
 
 		wlf,gpio-cfg = <0x3 0x0 0x0 0x0 0x0 0x0 0x0 0x8100 0x100 0x100 0x100>;
 		wlf,micbias-cfg = <0x2f 0x2f>;
+		/* as downstream: MICBIAS2 on for detection, button levels 0x87 */
+		wlf,jd-ext-cap;
+		wlf,micd-lvl-sel = <0x87>;
 		wlf,lineout1-feedback;
 		wlf,ldoena-always-driven;
 
