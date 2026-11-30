@@ -30,6 +30,7 @@ struct ea8061v {
 	struct gpio_desc *reset_gpio;
 	struct backlight_device *bl;
 	bool prepared;
+	bool display_off;	/* blanked through the backlight (bl_power) while prepared */
 };
 
 static inline struct ea8061v *to_ea8061v(struct drm_panel *panel)
@@ -253,7 +254,10 @@ static int ea8061v_enable(struct drm_panel *panel)
 	struct ea8061v *ea = to_ea8061v(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = ea->dsi };
 
-	ea8061v_write(&ctx, seq_display_on);
+	/* blanked through the backlight: the display stays off until unblanked */
+	ea->display_off = backlight_is_blank(ea->bl);
+	if (!ea->display_off)
+		ea8061v_write(&ctx, seq_display_on);
 
 	return ctx.accum_err;
 }
@@ -293,7 +297,24 @@ static int ea8061v_bl_update_status(struct backlight_device *bl)
 	if (!ea->prepared)
 		return 0;
 
+	/*
+	 * Blanked (bl_power, fb blank): an AMOLED has no backlight, level 0 still
+	 * glows: switch the display off, as long as nothing powers the panel down
+	 */
+	if (backlight_is_blank(bl)) {
+		if (!ea->display_off) {
+			ea8061v_write(&ctx, seq_display_off);
+			mipi_dsi_msleep(&ctx, 35);
+			ea->display_off = true;
+		}
+		return ctx.accum_err;
+	}
+
 	ea8061v_brightness(&ctx, ea8061v_level(ea));
+	if (ea->display_off) {
+		ea8061v_write(&ctx, seq_display_on);
+		ea->display_off = false;
+	}
 	dev_dbg(&ea->dsi->dev, "level %u: %u cd/m2\n", ea8061v_level(ea),
 		ea8061v_nits[ea8061v_level(ea)]);
 
