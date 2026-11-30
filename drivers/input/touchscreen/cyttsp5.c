@@ -886,6 +886,22 @@ static int cyttsp5_probe(struct device *dev, struct regmap *regmap, int irq,
 		return error;
 	}
 
+	/*
+	 * Without a reset line the controller may still run its application,
+	 * launched by the bootloader with the supplies left on: then it doesn't
+	 * answer the bootloader's "launch application" command. Power it off
+	 * and on for a power-on reset.
+	 */
+	if (!ts->reset_gpio) {
+		regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
+		msleep(100);
+		error = regulator_bulk_enable(ARRAY_SIZE(ts->supplies), ts->supplies);
+		if (error) {
+			dev_err(ts->dev, "Error enabling regulators: %d\n", error);
+			return error;
+		}
+	}
+
 	fsleep(10); /* Ensure long-enough reset pulse (minimum 10us). */
 
 	gpiod_set_value_cansleep(ts->reset_gpio, 0);
