@@ -82,6 +82,24 @@
 		clock-output-names = "xxti";
 	};
 
+	/*
+	 * The cores' architected timer, its physical counter only: it runs at 24 MHz in sync on all
+	 * cores, but S-Boot leaves CNTFRQ at 0 (the frequency from here) and CNTVOFF random per core
+	 * (so not the virtual counter, nor the vDSO: arm,cpu-registers-not-fw-configured). The MCT
+	 * keeps the clock events (its rating is higher on ARM); boards pick the counter as the
+	 * clocksource on the command line (clocksource=arch_sys_counter): cp15 reads instead of the
+	 * MCT's MMIO counter.
+	 */
+	timer {
+		compatible = "arm,armv7-timer";
+		interrupts = <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 14 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
+		clock-frequency = <24000000>;
+		arm,cpu-registers-not-fw-configured;
+	};
+
 	/* the cores' performance monitors: one interrupt each (downstream EXYNOS3_IRQ_KFC_PMU0..3) */
 	pmu {
 		compatible = "arm,cortex-a7-pmu";
