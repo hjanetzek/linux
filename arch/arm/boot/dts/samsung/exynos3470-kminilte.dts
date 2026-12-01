@@ -168,7 +168,7 @@
 	/* the keys, as downstream board-kmini-input.c (power through the PMIC's ONOB line) */
 	gpio-keys {
 		compatible = "gpio-keys";
-		pinctrl-0 = <&key_power &key_home &key_volume>;
+		pinctrl-0 = <&key_power &key_home &key_volume &hall_int>;
 		pinctrl-names = "default";
 
 		key-power {
@@ -199,6 +199,16 @@
 			gpios = <&gpx1 5 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_VOLUMEDOWN>;
 			debounce-interval = <10>;
+		};
+
+		/* the flip cover's magnet (downstream GPIO_HALL_SENSOR_INT, low with the cover closed) */
+		switch-lid {
+			label = "Flip cover";
+			gpios = <&gpx0 2 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			debounce-interval = <15>;
+			wakeup-source;
 		};
 	};
 
@@ -923,6 +933,12 @@
 
 &pinctrl_1 {
 	/* the ABOV's interrupt output is open drain: without the pull-up the line stays low */
+	hall_int: hall-int-pins {
+		samsung,pins = "gpx0-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
 	proxi_int: proxi-int-pins {
 		samsung,pins = "gpx2-7";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
