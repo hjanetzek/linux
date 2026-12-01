@@ -362,6 +362,19 @@
 			status = "disabled";
 		};
 
+		i2c_7: i2c@138d0000 {
+			compatible = "samsung,s3c2440-i2c";
+			reg = <0x138d0000 0x100>;
+			interrupts = <GIC_SPI 120 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu CLK_I2C7>;
+			clock-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c7_bus>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		/* the audio block's pins: gpz (downstream EXYNOS4_PA_GPIO3), as the 4x12's pinctrl_2 */
 		pinctrl_2: pinctrl@3860000 {
 			compatible = "samsung,exynos3470-pinctrl";

@@ -260,7 +260,8 @@
 		};
 	};
 
-	/* the codec's fixed supplies (downstream board-kmini-audio.c: always on, no GPIO) */
+	/* the codec's fixed supplies (downstream board-kmini-audio.c: always on, no GPIO); the 1.8 V
+	 * also as the sensors' I/O supply */
 	vdd_1v8_codec: regulator-codec-1v8 {
 		compatible = "regulator-fixed";
 		regulator-name = "VDD_1.8V";
@@ -368,6 +369,32 @@
 	vibrator {
 		compatible = "gpio-vibrator";
 		enable-gpios = <&gpm3 2 GPIO_ACTIVE_HIGH>;
+	};
+
+	/*
+	 * Light and proximity: Capella CM36686 at 0x60 on bit-banged I2C (downstream i2c-gpio 29,
+	 * PROX_HRM_SDA/SCL, shared with the heart-rate sensor ADPD142 at 0x64, no mainline driver),
+	 * interrupt PROXI_INT GPX2(7)
+	 */
+	i2c-sensors {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpf2 1 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpf2 2 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		light-sensor@60 {
+			compatible = "capella,cm36686";
+			reg = <0x60>;
+			interrupt-parent = <&gpx2>;
+			interrupts = <7 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-0 = <&proxi_int>;
+			pinctrl-names = "default";
+			vdd-supply = <&ldo35_reg>;
+			vio-supply = <&vdd_1v8_codec>;
+			vled-supply = <&ldo34_reg>;
+		};
 	};
 
 	/* the touch keys' controller power (downstream TOUCH_KEY_EN, board rev >= 6) */
@@ -676,6 +703,13 @@
 				regulator-max-microvolt = <3300000>;
 			};
 
+			/* the proximity sensor's IR LED (downstream led_a_3v0) */
+			ldo34_reg: LDO34 {
+				regulator-name = "led_a_3v0";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+			};
+
 			/* the sensors' supply (downstream sensor_2v8: light, proximity, the touch keys' I/O) */
 			ldo35_reg: LDO35 {
 				regulator-name = "sensor_2v8";
@@ -805,6 +839,39 @@
 	};
 };
 
+/*
+ * Motion sensors on I2C7 (downstream i2c_devs7_rev01, board rev >= 1): the InvenSense MPU-6515
+ * (accelerometer, gyroscope) at 0x68, interrupt EINT24 GPX3(0), and the Alps HSCDTD008A
+ * magnetometer at 0x0c; the mount matrices from downstream's orientation tables
+ */
+&i2c_7 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <400000>;
+	status = "okay";
+
+	imu@68 {
+		compatible = "invensense,mpu6515";
+		reg = <0x68>;
+		interrupt-parent = <&gpx3>;
+		interrupts = <0 IRQ_TYPE_EDGE_RISING>;
+		vdd-supply = <&ldo35_reg>;
+		vddio-supply = <&vdd_1v8_codec>;
+		mount-matrix = "-1", "0", "0",
+			       "0", "1", "0",
+			       "0", "0", "-1";
+	};
+
+	magnetometer@c {
+		compatible = "alps,hscdtd008a";
+		reg = <0x0c>;
+		avdd-supply = <&ldo35_reg>;
+		dvdd-supply = <&vdd_1v8_codec>;
+		mount-matrix = "0", "-1", "0",
+			       "1", "0", "0",
+			       "0", "0", "1";
+	};
+};
+
 /* the touch controller: Cypress CYTTSP5 (TT21000 family) at 0x24, interrupt GPX3(5); no reset pin */
 &i2c_3 {
 	samsung,i2c-sda-delay = <100>;
@@ -856,6 +923,12 @@
 
 &pinctrl_1 {
 	/* the ABOV's interrupt output is open drain: without the pull-up the line stays low */
+	proxi_int: proxi-int-pins {
+		samsung,pins = "gpx2-7";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
 	touchkey_int: touchkey-int-pins {
 		samsung,pins = "gpx0-5";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
