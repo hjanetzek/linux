@@ -11,6 +11,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/suspend.h>
 #include <linux/uaccess.h>
 
 #include <drm/clients/drm_client_setup.h>
@@ -120,9 +121,24 @@ static const struct drm_driver exynos_drm_driver = {
 	.minor	= DRIVER_MINOR,
 };
 
+/*
+ * Suspend to idle leaves the display pipeline running: on the Exynos 3470
+ * (Galaxy S5 mini) the pipeline restored by drm_mode_config_helper_resume()
+ * after s2idle intermittently shows nothing (FIMD scans out, the DSIM
+ * registers match a working state, the panel takes its commands), and a
+ * display off/on after such a resume leaves it dark until the next boot.
+ * Userspace switches the panel off (backlight blank: DCS display off) before
+ * s2idle; the pipeline costs a little power while idle instead.
+ */
+static bool exynos_drm_s2idle_kept;
+
 static int exynos_drm_suspend(struct device *dev)
 {
 	struct drm_device *drm_dev = dev_get_drvdata(dev);
+
+	exynos_drm_s2idle_kept = pm_suspend_target_state == PM_SUSPEND_TO_IDLE;
+	if (exynos_drm_s2idle_kept)
+		return 0;
 
 	return  drm_mode_config_helper_suspend(drm_dev);
 }
@@ -130,6 +146,11 @@ static int exynos_drm_suspend(struct device *dev)
 static void exynos_drm_resume(struct device *dev)
 {
 	struct drm_device *drm_dev = dev_get_drvdata(dev);
+
+	if (exynos_drm_s2idle_kept) {
+		exynos_drm_s2idle_kept = false;
+		return;
+	}
 
 	drm_mode_config_helper_resume(drm_dev);
 }

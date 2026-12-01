@@ -21,6 +21,7 @@
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/units.h>
+#include <linux/suspend.h>
 
 #include <video/mipi_display.h>
 
@@ -2315,10 +2316,39 @@ err_clk:
 	return ret;
 }
 
+/*
+ * Exynos: suspend to idle keeps the display pipeline running (exynos-drm
+ * doesn't disable it then), so the DSI master stays powered as well; a forced
+ * runtime suspend would stop it under the running FIMD.
+ */
+static int samsung_dsim_sys_suspend(struct device *dev)
+{
+	struct samsung_dsim *dsi = dev_get_drvdata(dev);
+
+	if (samsung_dsim_hw_is_exynos(dsi->plat_data->hw_type) &&
+	    pm_suspend_target_state == PM_SUSPEND_TO_IDLE) {
+		dsi->s2idle_kept = true;
+		return 0;
+	}
+
+	return pm_runtime_force_suspend(dev);
+}
+
+static int samsung_dsim_sys_resume(struct device *dev)
+{
+	struct samsung_dsim *dsi = dev_get_drvdata(dev);
+
+	if (dsi->s2idle_kept) {
+		dsi->s2idle_kept = false;
+		return 0;
+	}
+
+	return pm_runtime_force_resume(dev);
+}
+
 const struct dev_pm_ops samsung_dsim_pm_ops = {
 	RUNTIME_PM_OPS(samsung_dsim_suspend, samsung_dsim_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
-				pm_runtime_force_resume)
+	SYSTEM_SLEEP_PM_OPS(samsung_dsim_sys_suspend, samsung_dsim_sys_resume)
 };
 EXPORT_SYMBOL_GPL(samsung_dsim_pm_ops);
 
