@@ -13,9 +13,12 @@
  * - stops charging (PWM off) on a charger or battery over-voltage or a hot battery, and marks
  *   the supply unhealthy until the charger is unplugged,
  * - reports online/status/current/voltage as a power_supply (the fuel gauge's supplier).
- * The charge current can be set through the power_supply (constant_charge_current, up to
- * 1.5 A: a wall charger; no USB charger type detection here, so it starts with the
- * bootloader's value, safe for a PC port). The charge voltage is only read: no temperature
+ * - at boot and at each plug in: the USB charger type (BC1.2 on the MT6332, D+/D- switched over
+ *   to it in the USB PHY for the ~0.7 s: a running USB connection drops briefly), and the
+ *   charge current for it: a PC or hub data port (SDP) 450 mA, a charging port with data (CDP)
+ *   1 A, a charger (DCP) 1.5 A, others 500 mA.
+ * The charge current can also be set through the power_supply (constant_charge_current, up to
+ * 1.5 A). The charge voltage is only read: no temperature
  * reading here (the NTC is on the PMIC's ADC), so the bootloader's conservative value stays.
  *
  * Register layout from MediaTek's MT6795 kernel (charging_hw_mt_sw_charger.c, upmu_hw.h).
@@ -25,7 +28,11 @@
 #include <linux/mfd/mt6397/core.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/bitfield.h>
+#include <linux/delay.h>
+#include <linux/io.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
@@ -36,6 +43,24 @@
 #define MT6331_TEST_CON0		0x010a
 #define MT6331_TEST_CON0_CHRDET		0x0117	/* [11:8] = 1, [7:0] = 0x17: the CHRDET mux */
 #define MT6331_TEST_OUT_CHRDET		BIT(1)
+
+/* MT6332 BC1.2 (USB charger type detection); values for chip IDs after E1 (0x3210) */
+#define MT6332_SWCID			0x8002
+#define MT6332_CORE_CON0		0x8034
+#define MT6332_BC12_VSRC_EN		GENMASK(1, 0)
+#define MT6332_BC12_VREF_VTH		GENMASK(3, 2)
+#define MT6332_BC12_IPU_EN		GENMASK(5, 4)
+#define MT6332_BC12_IPD_EN		GENMASK(7, 6)
+#define MT6332_BC12_CMP_EN		GENMASK(9, 8)
+#define MT6332_BC12_BIAS_EN		BIT(10)
+#define MT6332_BC12_BB_CTRL		BIT(11)
+#define MT6332_STA_CON0			0x8054
+#define MT6332_RGS_BC12_CMP_OUT		BIT(0)
+#define MT6332_CHR_CON16		0x8164
+#define MT6332_RG_BC12_RST		BIT(0)
+/* the USB PHY's U2 port: D+/D- to the PMIC's BC1.2 circuit */
+#define U3P_USBPHYACR6			0x018
+#define PA6_RG_U2_BC11_SW_EN		BIT(23)
 
 /* MT6332 charger */
 #define MT6332_STA_CON2			0x8056
@@ -71,6 +96,8 @@ struct mt6332_charger {
 	struct power_supply *psy;
 	struct delayed_work work;
 	struct mutex lock;
+	void __iomem *u2phy;	/* NULL: no type detection */
+	enum power_supply_usb_type usb_type;
 	bool online;
 	bool detected;		/* the last reading: online changes after two equal ones */
 	bool fault;		/* charging stopped on a fault, until unplugged */
@@ -106,6 +133,118 @@ static bool mt6332_charger_detect(struct mt6332_charger *chg)
 	    regmap_read(chg->regmap, MT6331_TEST_OUT, &val))
 		return false;
 	return val & MT6331_TEST_OUT_CHRDET;
+}
+
+static void mt6332_bc12_set(struct mt6332_charger *chg, unsigned int vsrc, unsigned int vref,
+			    unsigned int ipu, unsigned int ipd, unsigned int cmp)
+{
+	regmap_update_bits(chg->regmap, MT6332_CORE_CON0,
+			   MT6332_BC12_VSRC_EN | MT6332_BC12_VREF_VTH | MT6332_BC12_IPU_EN |
+			   MT6332_BC12_IPD_EN | MT6332_BC12_CMP_EN,
+			   FIELD_PREP(MT6332_BC12_VSRC_EN, vsrc) |
+			   FIELD_PREP(MT6332_BC12_VREF_VTH, vref) |
+			   FIELD_PREP(MT6332_BC12_IPU_EN, ipu) |
+			   FIELD_PREP(MT6332_BC12_IPD_EN, ipd) |
+			   FIELD_PREP(MT6332_BC12_CMP_EN, cmp));
+}
+
+/* one step: the sources and the comparator set, 80 ms, the comparator's output, all off */
+static bool mt6332_bc12_step(struct mt6332_charger *chg, unsigned int vsrc, unsigned int vref,
+			     unsigned int ipu, unsigned int ipd, unsigned int cmp)
+{
+	unsigned int sta = 0;
+
+	mt6332_bc12_set(chg, vsrc, vref, ipu, ipd, cmp);
+	msleep(80);
+	regmap_read(chg->regmap, MT6332_STA_CON0, &sta);
+	mt6332_bc12_set(chg, 0, 0, 0, 0, 0);
+
+	return sta & MT6332_RGS_BC12_CMP_OUT;
+}
+
+/* hw_charging_get_charger_type() of MediaTek's MT6795 kernel (pmic_chr_type_det.c) */
+static enum power_supply_usb_type mt6332_bc12_detect(struct mt6332_charger *chg)
+{
+	enum power_supply_usb_type type;
+	u32 acr6;
+
+	/* D+/D- to the PMIC (Charger_Detect_Init) */
+	acr6 = readl(chg->u2phy + U3P_USBPHYACR6);
+	writel(acr6 | PA6_RG_U2_BC11_SW_EN, chg->u2phy + U3P_USBPHYACR6);
+	udelay(1);
+
+	regmap_update_bits(chg->regmap, MT6332_CORE_CON0, MT6332_BC12_BIAS_EN,
+			   MT6332_BC12_BIAS_EN);
+	mt6332_bc12_set(chg, 0, 0, 0, 0, 0);
+	regmap_update_bits(chg->regmap, MT6332_CHR_CON16, MT6332_RG_BC12_RST, MT6332_RG_BC12_RST);
+	regmap_update_bits(chg->regmap, MT6332_CORE_CON0, MT6332_BC12_BB_CTRL,
+			   MT6332_BC12_BB_CTRL);
+	msleep(50);
+
+	if (mt6332_bc12_step(chg, 0, 1, 2, 1, 2)) {
+		/* DCD: no data contact: a proprietary charger (A1: Apple's 2.1 A, or another) */
+		mt6332_bc12_step(chg, 0, 0, 0, 1, 1);
+		type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	} else if (!mt6332_bc12_step(chg, 2, 0, 0, 1, 1)) {
+		type = POWER_SUPPLY_USB_TYPE_SDP;	/* A2: a standard host or hub port */
+	} else if (mt6332_bc12_step(chg, 0, 1, 2, 0, 1)) {
+		type = POWER_SUPPLY_USB_TYPE_DCP;	/* B2: a charger */
+	} else {
+		type = POWER_SUPPLY_USB_TYPE_CDP;	/* a charging host or hub port */
+	}
+
+	/* hw_bc12_done(), Charger_Detect_Release() */
+	mt6332_bc12_set(chg, 0, 0, 0, 0, 0);
+	regmap_update_bits(chg->regmap, MT6332_CORE_CON0, MT6332_BC12_BIAS_EN, 0);
+	writel(acr6 & ~PA6_RG_U2_BC11_SW_EN, chg->u2phy + U3P_USBPHYACR6);
+
+	return type;
+}
+
+static int mt6332_usb_type_current(enum power_supply_usb_type type)
+{
+	switch (type) {
+	case POWER_SUPPLY_USB_TYPE_SDP:
+		return 450000;
+	case POWER_SUPPLY_USB_TYPE_CDP:
+		return 1000000;
+	case POWER_SUPPLY_USB_TYPE_DCP:
+		return 1500000;
+	default:
+		return 500000;
+	}
+}
+
+static const char * const mt6332_usb_type_names[] = {
+	[POWER_SUPPLY_USB_TYPE_UNKNOWN] = "unknown (proprietary charger?)",
+	[POWER_SUPPLY_USB_TYPE_SDP] = "SDP (host/hub data port)",
+	[POWER_SUPPLY_USB_TYPE_DCP] = "DCP (charger)",
+	[POWER_SUPPLY_USB_TYPE_CDP] = "CDP (charging host/hub port)",
+};
+
+static int mt6332_set_current(struct mt6332_charger *chg, int ua)
+{
+	unsigned int sel = mt6332_ua_to_ich(ua);
+	int ret;
+
+	/* software chooses the current, then the current (MediaTek's swchr_flow_normal) */
+	ret = regmap_update_bits(chg->regmap, MT6332_CHR_CON8, MT6332_RG_ICH_SEL_SWEN,
+				 MT6332_RG_ICH_SEL_SWEN);
+	if (!ret)
+		ret = regmap_update_bits(chg->regmap, MT6332_CHR_CON10, MT6332_RG_ICH_SEL, sel);
+	if (!ret)
+		dev_info(chg->dev, "charge current %d mA\n", mt6332_ich_to_ua(sel) / 1000);
+	return ret;
+}
+
+/* at a plug in (under the lock): the charger type and its current */
+static void mt6332_charger_plugged(struct mt6332_charger *chg)
+{
+	if (!chg->u2phy)
+		return;
+	chg->usb_type = mt6332_bc12_detect(chg);
+	dev_info(chg->dev, "charger type %s\n", mt6332_usb_type_names[chg->usb_type] ?: "?");
+	mt6332_set_current(chg, mt6332_usb_type_current(chg->usb_type));
 }
 
 static void mt6332_charger_poll(struct work_struct *work)
@@ -158,9 +297,13 @@ static void mt6332_charger_poll(struct work_struct *work)
 		  (sta5 & (MT6332_RGS_PWM_EN | MT6332_RGS_CHARGE_COMPLETE)) !=
 		  (chg->sta5 & (MT6332_RGS_PWM_EN | MT6332_RGS_CHARGE_COMPLETE));
 	if (online != chg->online) {
-		if (online)
+		if (online) {
 			pm_stay_awake(chg->dev);
-		else
+			mt6332_charger_plugged(chg);
+		} else {
+			chg->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		}
+		if (!online)
 			pm_relax(chg->dev);
 		dev_info(chg->dev, "charger %s\n", online ? "plugged in" : "unplugged");
 	}
@@ -198,6 +341,9 @@ static int mt6332_charger_get_property(struct power_supply *psy,
 		else
 			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
 		break;
+	case POWER_SUPPLY_PROP_USB_TYPE:
+		val->intval = chg->usb_type;
+		break;
 	case POWER_SUPPLY_PROP_HEALTH:
 		val->intval = chg->fault ? POWER_SUPPLY_HEALTH_OVERVOLTAGE :
 					   POWER_SUPPLY_HEALTH_GOOD;
@@ -228,7 +374,6 @@ static int mt6332_charger_set_property(struct power_supply *psy,
 				       const union power_supply_propval *val)
 {
 	struct mt6332_charger *chg = power_supply_get_drvdata(psy);
-	unsigned int sel;
 	int ret;
 
 	if (psp != POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT)
@@ -236,16 +381,9 @@ static int mt6332_charger_set_property(struct power_supply *psy,
 	if (val->intval < mt6332_ich_to_ua(0) || val->intval > MT6332_ICH_MAX_UA)
 		return -EINVAL;
 
-	sel = mt6332_ua_to_ich(val->intval);
 	mutex_lock(&chg->lock);
-	/* software chooses the current, then the current (MediaTek's swchr_flow_normal) */
-	ret = regmap_update_bits(chg->regmap, MT6332_CHR_CON8, MT6332_RG_ICH_SEL_SWEN,
-				 MT6332_RG_ICH_SEL_SWEN);
-	if (!ret)
-		ret = regmap_update_bits(chg->regmap, MT6332_CHR_CON10, MT6332_RG_ICH_SEL, sel);
+	ret = mt6332_set_current(chg, val->intval);
 	mutex_unlock(&chg->lock);
-	if (!ret)
-		dev_info(chg->dev, "charge current %d mA\n", mt6332_ich_to_ua(sel) / 1000);
 
 	return ret;
 }
@@ -260,6 +398,7 @@ static const enum power_supply_property mt6332_charger_properties[] = {
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_USB_TYPE,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
@@ -268,6 +407,8 @@ static const enum power_supply_property mt6332_charger_properties[] = {
 static const struct power_supply_desc mt6332_charger_desc = {
 	.name = "mt6332-charger",
 	.type = POWER_SUPPLY_TYPE_USB,
+	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) | BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_DCP) | BIT(POWER_SUPPLY_USB_TYPE_CDP),
 	.properties = mt6332_charger_properties,
 	.num_properties = ARRAY_SIZE(mt6332_charger_properties),
 	.get_property = mt6332_charger_get_property,
@@ -280,7 +421,8 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 	struct mt6397_chip *mt6397 = dev_get_drvdata(pdev->dev.parent);
 	struct power_supply_config cfg = {};
 	struct mt6332_charger *chg;
-	unsigned int ich = 0, cv = 0;
+	unsigned int ich = 0, cv = 0, cid = 0;
+	struct device_node *np;
 	int ret;
 
 	chg = devm_kzalloc(&pdev->dev, sizeof(*chg), GFP_KERNEL);
@@ -295,6 +437,18 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, chg);
 	chg->detected = chg->online = mt6332_charger_detect(chg);
 
+	/* the USB PHY's U2 port for the type detection (optional) */
+	np = of_parse_phandle(pdev->dev.of_node, "mediatek,usb-phy", 0);
+	if (np) {
+		regmap_read(chg->regmap, MT6332_SWCID, &cid);
+		if (cid > 0x3210)
+			chg->u2phy = of_iomap(np, 0);
+		else
+			dev_warn(&pdev->dev, "MT6332 %#x: no type detection (E1 values unknown)\n",
+				 cid);
+		of_node_put(np);
+	}
+
 	cfg.drv_data = chg;
 	cfg.fwnode = dev_fwnode(&pdev->dev);
 	chg->psy = devm_power_supply_register(&pdev->dev, &mt6332_charger_desc, &cfg);
@@ -302,16 +456,20 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, PTR_ERR(chg->psy),
 				     "failed to register the power supply\n");
 
-	device_init_wakeup(&pdev->dev, true);
-	if (chg->online)
-		pm_stay_awake(&pdev->dev);
-
 	regmap_read(chg->regmap, MT6332_CHR_CON10, &ich);
 	regmap_read(chg->regmap, MT6332_CHR_CON11, &cv);
 	dev_info(&pdev->dev, "charger %s; as the bootloader left it: %d mA, %d mV\n",
 		 chg->online ? "plugged in" : "unplugged",
 		 mt6332_ich_to_ua(ich & MT6332_RG_ICH_SEL) / 1000,
 		 (int)(4600000 - (cv & MT6332_RG_CV_SEL) * 50000) / 1000);
+
+	device_init_wakeup(&pdev->dev, true);
+	if (chg->online) {
+		pm_stay_awake(&pdev->dev);
+		mutex_lock(&chg->lock);
+		mt6332_charger_plugged(chg);
+		mutex_unlock(&chg->lock);
+	}
 
 	ret = devm_delayed_work_autocancel(&pdev->dev, &chg->work, mt6332_charger_poll);
 	if (ret)

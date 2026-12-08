@@ -381,6 +381,8 @@
 
 		mt6332_charger: charger {
 			compatible = "mediatek,mt6332-charger";
+			/* D+/D- to the PMIC for the USB charger type detection (BC1.2) */
+			mediatek,usb-phy = <&u2port0>;
 		};
 
 		mt6331_codec: audio-codec {
