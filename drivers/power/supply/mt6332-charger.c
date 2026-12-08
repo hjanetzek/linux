@@ -18,9 +18,11 @@
  *   to it in the USB PHY for the ~0.7 s: a running USB connection drops briefly), and the
  *   charge current for it: a PC or hub data port (SDP) 450 mA, a charging port with data (CDP)
  *   1 A, a charger (DCP) 1.5 A, others 500 mA.
+ * - with the battery NTC on the PMIC's AUXADC (io-channels "baton", the pull-up in the DT):
+ *   the battery temperature; charging pauses above 55 C and below 0 C, and resumes below 47 C
+ *   and above 6 C (MediaTek's limits).
  * The charge current can also be set through the power_supply (constant_charge_current, up to
- * 1.5 A). The charge voltage is only read: no temperature
- * reading here (the NTC is on the PMIC's ADC), so the bootloader's conservative value stays.
+ * 1.5 A). The charge voltage is only read: the bootloader's conservative value stays.
  *
  * Register layout from MediaTek's MT6795 kernel (charging_hw_mt_sw_charger.c, upmu_hw.h).
  */
@@ -31,6 +33,7 @@
 #include <linux/mutex.h>
 #include <linux/bitfield.h>
 #include <linux/delay.h>
+#include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/of.h>
@@ -104,6 +107,10 @@ struct mt6332_charger {
 	bool detected;		/* the last reading: online changes after two equal ones */
 	bool fault;		/* charging stopped on a fault, until unplugged */
 	bool replug;		/* a CHRDET interrupt since the last poll */
+	struct iio_channel *baton;	/* NULL: no battery temperature */
+	u32 ntc_pullup_ohm, ntc_pullup_uv;
+	int temp;		/* 0.1 C */
+	bool temp_pause;	/* charging paused: too hot or too cold */
 	unsigned int sta5;
 };
 
@@ -126,6 +133,52 @@ static unsigned int mt6332_ua_to_ich(int ua)
 		if (mt6332_ich_to_ua(sel) <= ua)
 			break;
 	return sel;
+}
+
+/* the Xiaomi Redmi Note 2's 68 kOhm NTC (MediaTek's BAT_NTC_68 table): C, Ohm */
+static const struct {
+	int temp;
+	int ohm;
+} mt6332_ntc68[] = {
+	{ -20, 667700 }, { -15, 502600 }, { -10, 381700 }, { -5, 292300 }, { 0, 225400 },
+	{ 5, 175100 }, { 10, 136900 }, { 15, 107800 }, { 20, 85350 }, { 25, 68000 },
+	{ 30, 54500 }, { 35, 43930 }, { 40, 35610 }, { 45, 29020 }, { 50, 23770 },
+	{ 55, 19580 }, { 60, 16200 },
+};
+
+#define MT6332_TEMP_HOT		550	/* 0.1 C: pause above, resume below MT6332_TEMP_WARM */
+#define MT6332_TEMP_WARM	470
+#define MT6332_TEMP_COLD	0	/* pause below, resume above MT6332_TEMP_COOL */
+#define MT6332_TEMP_COOL	60
+
+/* the battery temperature in 0.1 C from the NTC's voltage, interpolated in the table */
+static int mt6332_battery_temp(struct mt6332_charger *chg, int *temp)
+{
+	int mv, ret, i;
+	s64 ohm;
+
+	ret = iio_read_channel_processed(chg->baton, &mv);
+	if (ret < 0)
+		return ret;
+	if (mv <= 0 || mv * 1000 >= chg->ntc_pullup_uv)
+		return -ERANGE;		/* shorted or open: no battery NTC */
+
+	ohm = div_s64((s64)chg->ntc_pullup_ohm * mv * 1000, chg->ntc_pullup_uv - mv * 1000);
+	if (ohm >= mt6332_ntc68[0].ohm) {
+		*temp = mt6332_ntc68[0].temp * 10;
+		return 0;
+	}
+	for (i = 1; i < ARRAY_SIZE(mt6332_ntc68); i++) {
+		if (ohm >= mt6332_ntc68[i].ohm) {
+			int t0 = mt6332_ntc68[i - 1].temp * 10, t1 = mt6332_ntc68[i].temp * 10;
+			int r0 = mt6332_ntc68[i - 1].ohm, r1 = mt6332_ntc68[i].ohm;
+
+			*temp = t0 + div_s64((s64)(t1 - t0) * (r0 - ohm), r0 - r1);
+			return 0;
+		}
+	}
+	*temp = mt6332_ntc68[ARRAY_SIZE(mt6332_ntc68) - 1].temp * 10;
+	return 0;
 }
 
 static bool mt6332_charger_detect(struct mt6332_charger *chg)
@@ -288,6 +341,23 @@ static void mt6332_charger_poll(struct work_struct *work)
 	if (!online)
 		chg->fault = false;	/* unplugged: a new start with the next charger */
 
+	/* the battery temperature: pause and resume with a hysteresis */
+	if (chg->baton && !mt6332_battery_temp(chg, &chg->temp)) {
+		if (!chg->temp_pause &&
+		    (chg->temp > MT6332_TEMP_HOT || chg->temp < MT6332_TEMP_COLD)) {
+			chg->temp_pause = true;
+			dev_warn(chg->dev, "charging paused: battery at %d.%d C\n",
+				 chg->temp / 10, abs(chg->temp % 10));
+		} else if (chg->temp_pause &&
+			   chg->temp < MT6332_TEMP_WARM && chg->temp > MT6332_TEMP_COOL) {
+			chg->temp_pause = false;
+			dev_info(chg->dev, "charging resumed: battery at %d.%d C\n",
+				 chg->temp / 10, abs(chg->temp % 10));
+		}
+	}
+	if (chg->temp_pause)
+		regmap_update_bits(map, MT6332_CHR_CON2, MT6332_RG_PWM_EN, 0);
+
 	if (online && !chg->fault &&
 	    ((sta6 & MT6332_RGS_CHR_HV_DET) || (sta7 & MT6332_RGS_USB_IN_OV) ||
 	     (sta2 & (MT6332_RGS_BAT_OV | MT6332_RGS_BATON_HT)))) {
@@ -298,7 +368,7 @@ static void mt6332_charger_poll(struct work_struct *work)
 			 sta7 & MT6332_RGS_USB_IN_OV ? "USB input over-voltage " : "",
 			 sta2 & MT6332_RGS_BAT_OV ? "battery over-voltage " : "",
 			 sta2 & MT6332_RGS_BATON_HT ? "battery hot" : "");
-	} else if (online && !chg->fault && (sta5 & MT6332_RGS_M3_EN)) {
+	} else if (online && !chg->fault && !chg->temp_pause && (sta5 & MT6332_RGS_M3_EN)) {
 		/* on only with the battery switch on: no pre-charge of a deeply drained battery here */
 		regmap_update_bits(map, MT6332_CHR_CON2, MT6332_RG_PWM_EN, MT6332_RG_PWM_EN);
 	}
@@ -370,8 +440,20 @@ static int mt6332_charger_get_property(struct power_supply *psy,
 		val->intval = chg->usb_type;
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
-		val->intval = chg->fault ? POWER_SUPPLY_HEALTH_OVERVOLTAGE :
-					   POWER_SUPPLY_HEALTH_GOOD;
+		if (chg->fault)
+			val->intval = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
+		else if (chg->temp_pause)
+			val->intval = chg->temp > MT6332_TEMP_HOT ? POWER_SUPPLY_HEALTH_OVERHEAT :
+								    POWER_SUPPLY_HEALTH_COLD;
+		else
+			val->intval = POWER_SUPPLY_HEALTH_GOOD;
+		break;
+	case POWER_SUPPLY_PROP_TEMP:
+		if (!chg->baton) {
+			ret = -ENODATA;
+			break;
+		}
+		val->intval = chg->temp;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		ret = regmap_read(chg->regmap, MT6332_CHR_CON10, &reg);
@@ -424,6 +506,7 @@ static const enum power_supply_property mt6332_charger_properties[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_USB_TYPE,
+	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
@@ -472,6 +555,22 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 			dev_warn(&pdev->dev, "MT6332 %#x: no type detection (E1 values unknown)\n",
 				 cid);
 		of_node_put(np);
+	}
+
+	/* the battery NTC (optional; deferred until the AUXADC is there) */
+	chg->baton = devm_iio_channel_get(&pdev->dev, "baton");
+	if (IS_ERR(chg->baton)) {
+		if (PTR_ERR(chg->baton) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		chg->baton = NULL;
+	} else if (device_property_read_u32(&pdev->dev, "mediatek,ntc-pullup-ohms",
+					    &chg->ntc_pullup_ohm) ||
+		   device_property_read_u32(&pdev->dev, "mediatek,ntc-pullup-microvolt",
+					    &chg->ntc_pullup_uv)) {
+		dev_warn(&pdev->dev, "NTC channel without its pull-up: no battery temperature\n");
+		chg->baton = NULL;
+	} else if (!mt6332_battery_temp(chg, &chg->temp)) {
+		dev_info(&pdev->dev, "battery at %d.%d C\n", chg->temp / 10, abs(chg->temp % 10));
 	}
 
 	cfg.drv_data = chg;

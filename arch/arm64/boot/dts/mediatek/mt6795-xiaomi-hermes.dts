@@ -379,10 +379,20 @@
 			};
 		};
 
+		mt6332_auxadc: adc {
+			compatible = "mediatek,mt6332-auxadc";
+			#io-channel-cells = <1>;
+		};
+
 		mt6332_charger: charger {
 			compatible = "mediatek,mt6332-charger";
 			/* D+/D- to the PMIC for the USB charger type detection (BC1.2) */
 			mediatek,usb-phy = <&u2port0>;
+			/* the battery's 68 kOhm NTC, pulled up with 68 kOhm to VBIF28 (MediaTek's BAT_NTC_68) */
+			io-channels = <&mt6332_auxadc 3>;
+			io-channel-names = "baton";
+			mediatek,ntc-pullup-ohms = <68000>;
+			mediatek,ntc-pullup-microvolt = <2800000>;
 		};
 
 		mt6331_codec: audio-codec {
