@@ -29,14 +29,11 @@
  * Register field for TOP_CKPDN2 to enable
  * individual clock for LED device.
  */
-#define RG_ISINK_CK_PDN(i)	BIT(i)
-#define RG_ISINK_CK_PDN_MASK(i)	BIT(i)
 
 /*
  * Register field for TOP_CKCON1 to select
  * clock source.
  */
-#define RG_ISINK_CK_SEL_MASK(i)	(BIT(10) << (i))
 
 /* the channel's register: MT6323 ISINKx_CON in steps of 8 bytes, MT6331 of 10 */
 #define ISINK_CON(regs, n, i)	((regs)->isink_con[n] + \
@@ -97,6 +94,11 @@ struct mt6323_led {
  * @isink_con_stride:	Distance of the ISINKx_CON blocks (0: 8 bytes)
  * @isink_duty_con:	The ISINKx_CON register with the blink duty cycle
  * @isink_duty_shift:	The duty cycle's field in it (5 bits)
+ * @isink_ck_pdn:	The register with the channels' clock power-down bits
+ * @isink_ck_pdn_shift:	Channel 0's bit in it
+ * @isink_ck_sel:	The register with the channels' clock selection bits
+ * @isink_ck_sel_shift:	Channel 0's bit in it
+ * @drv_32k_ck_pdn:	The LED's 32K clock power-down bit (in top_ckpdn[0])
  */
 struct mt6323_regs {
 	const u16 *top_ckpdn;
@@ -111,7 +113,15 @@ struct mt6323_regs {
 	u8 isink_con_stride;
 	u8 isink_duty_con;
 	u8 isink_duty_shift;
+	u16 isink_ck_pdn;
+	u8 isink_ck_pdn_shift;
+	u16 isink_ck_sel;
+	u8 isink_ck_sel_shift;
+	u16 drv_32k_ck_pdn;
 };
+
+#define ISINK_CK_PDN(regs, i)	BIT((regs)->isink_ck_pdn_shift + (i))
+#define ISINK_CK_SEL(regs, i)	BIT((regs)->isink_ck_sel_shift + (i))
 
 /**
  * struct mt6323_hwspec - hardware specific parameters
@@ -201,9 +211,9 @@ static int mt6323_led_hw_off(struct led_classdev *cdev)
 		return ret;
 
 	usleep_range(100, 300);
-	ret = regmap_update_bits(regmap, regs->top_ckpdn[2],
-				 RG_ISINK_CK_PDN_MASK(led->id),
-				 RG_ISINK_CK_PDN(led->id));
+	ret = regmap_update_bits(regmap, regs->isink_ck_pdn,
+				 ISINK_CK_PDN(regs, led->id),
+				 ISINK_CK_PDN(regs, led->id));
 	if (ret < 0)
 		return ret;
 
@@ -220,11 +230,11 @@ mt6323_get_led_hw_brightness(struct led_classdev *cdev)
 	unsigned int status;
 	int ret;
 
-	ret = regmap_read(regmap, regs->top_ckpdn[2], &status);
+	ret = regmap_read(regmap, regs->isink_ck_pdn, &status);
 	if (ret < 0)
 		return ret;
 
-	if (status & RG_ISINK_CK_PDN_MASK(led->id))
+	if (status & ISINK_CK_PDN(regs, led->id))
 		return 0;
 
 	ret = regmap_read(regmap, regs->isink_en_ctrl, &status);
@@ -249,7 +259,6 @@ static int mt6323_led_hw_on(struct led_classdev *cdev,
 	struct mt6323_leds *leds = led->parent;
 	const struct mt6323_regs *regs = leds->pdata->regs;
 	struct regmap *regmap = leds->hw->regmap;
-	unsigned int status;
 	int ret;
 
 	/*
@@ -257,15 +266,13 @@ static int mt6323_led_hw_on(struct led_classdev *cdev,
 	 * clock and channel and let work with continuous blink as
 	 * the default.
 	 */
-	ret = regmap_update_bits(regmap, regs->top_ckcon[1],
-				 RG_ISINK_CK_SEL_MASK(led->id), 0);
+	ret = regmap_update_bits(regmap, regs->isink_ck_sel,
+				 ISINK_CK_SEL(regs, led->id), 0);
 	if (ret < 0)
 		return ret;
 
-	status = RG_ISINK_CK_PDN(led->id);
-	ret = regmap_update_bits(regmap, regs->top_ckpdn[2],
-				 RG_ISINK_CK_PDN_MASK(led->id),
-				 ~status);
+	ret = regmap_update_bits(regmap, regs->isink_ck_pdn,
+				 ISINK_CK_PDN(regs, led->id), 0);
 	if (ret < 0)
 		return ret;
 
@@ -543,7 +550,6 @@ static int mt6323_led_probe(struct platform_device *pdev)
 	const struct mt6323_regs *regs;
 	const struct mt6323_hwspec *spec;
 	int ret;
-	unsigned int status;
 	u32 reg;
 	u8 max_leds;
 
@@ -565,9 +571,8 @@ static int mt6323_led_probe(struct platform_device *pdev)
 	leds->hw = hw;
 	mutex_init(&leds->lock);
 
-	status = RG_DRV_32K_CK_PDN;
 	ret = regmap_update_bits(leds->hw->regmap, regs->top_ckpdn[0],
-				 RG_DRV_32K_CK_PDN_MASK, ~status);
+				 regs->drv_32k_ck_pdn, 0);
 	if (ret < 0) {
 		dev_err(leds->dev,
 			"Failed to update TOP_CKPDN0 Register\n");
@@ -662,6 +667,11 @@ static const struct mt6323_regs mt6323_registers = {
 	.isink_en_ctrl = 0x356,
 	.isink_duty_con = 0,
 	.isink_duty_shift = 8,
+	.isink_ck_pdn = 0x10e,		/* top_ckpdn[2] */
+	.isink_ck_pdn_shift = 0,
+	.isink_ck_sel = 0x126,		/* top_ckcon[1] */
+	.isink_ck_sel_shift = 10,
+	.drv_32k_ck_pdn = RG_DRV_32K_CK_PDN,
 };
 
 static const struct mt6323_regs mt6331_registers = {
@@ -677,6 +687,17 @@ static const struct mt6323_regs mt6331_registers = {
 	.isink_con_stride = 0xa,
 	.isink_duty_con = 2,
 	.isink_duty_shift = 3,
+	/*
+	 * TOP_CKPDN_CON0 [7:4] RG_DRV_ISINKx_CK_PDN, [3] RG_DRV_32K_CK_PDN; TOP_CKSEL_CON [7:4]
+	 * RG_DRV_ISINKx_CK_CKSEL. Not the MT6323's bits: on the MT6331 TOP_CKPDN_CON2 [1:0] are
+	 * the STRUP 75K/32K clocks (the power and home keys stop with them) and TOP_CKSEL_CON [10]
+	 * is RG_75K_32K_SEL.
+	 */
+	.isink_ck_pdn = 0x138,
+	.isink_ck_pdn_shift = 4,
+	.isink_ck_sel = 0x14a,
+	.isink_ck_sel_shift = 4,
+	.drv_32k_ck_pdn = BIT(3),
 };
 
 static const struct mt6323_regs mt6332_registers = {
@@ -688,6 +709,11 @@ static const struct mt6323_regs mt6332_registers = {
 	.num_isink_con = 1,
 	.isink_max_regs = 12, /* IWLED[0..2, 3..9] */
 	.iwled_en_ctrl = 0x8cda,
+	.isink_ck_pdn = 0x80a0,		/* top_ckpdn[2], as before */
+	.isink_ck_pdn_shift = 0,
+	.isink_ck_sel = 0x80ac,		/* top_ckcon[1] */
+	.isink_ck_sel_shift = 10,
+	.drv_32k_ck_pdn = RG_DRV_32K_CK_PDN,
 };
 
 static const struct mt6323_hwspec mt6323_spec = {
