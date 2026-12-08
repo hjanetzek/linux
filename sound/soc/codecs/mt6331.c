@@ -64,7 +64,18 @@ struct mt6331_priv {
 	unsigned int dl_rate;
 	bool hp_on;
 	bool lo_on;
+	/* gain indices (0: +8 dB ... 18: -10 dB), left and right */
+	unsigned int lo_gain[2];
+	unsigned int hp_gain[2];
 };
+
+#define MT6331_GAIN_MAX		18	/* -10 dB */
+#define MT6331_GAIN_0DB		8
+
+static unsigned int mt6331_gain_reg(const unsigned int gain[2])
+{
+	return gain[1] << 7 | gain[0];
+}
 
 struct mt6331_reg_val {
 	u16 reg;
@@ -203,7 +214,7 @@ static int mt6331_lineout_event(struct snd_soc_dapm_widget *w,
 		mt6331_dc_compensation(priv, true);
 		regmap_write(map, MT6331_AUDBUF_CFG6, 0x00e8);		/* LO mux: DAC */
 		regmap_write(map, MT6331_AUDBUF_CFG6, 0x00eb);		/* LOL/LOR on */
-		regmap_write(map, MT6331_ZCD_CON1, 0x0489);		/* LO gain 0 dB */
+		regmap_write(map, MT6331_ZCD_CON1, mt6331_gain_reg(priv->lo_gain));
 		priv->lo_on = true;
 		break;
 	case SND_SOC_DAPM_POST_PMD:
@@ -245,7 +256,7 @@ static int mt6331_hp_event(struct snd_soc_dapm_widget *w,
 		regmap_write(map, MT6331_AUDLDO_NVREG_CFG0, 0x8068);	/* AU_REFN short */
 		regmap_write(map, MT6331_IBIASDIST_CFG0, 0x0092);
 		regmap_update_bits(map, MT6331_AUDBUF_CFG5, 0x0007, 0x0007);
-		regmap_write(map, MT6331_ZCD_CON2, 0x0489);		/* HP gain 0 dB */
+		regmap_write(map, MT6331_ZCD_CON2, 0x0489);		/* HP gain 0 dB first */
 		regmap_write(map, MT6331_ZCD_CON3, 0x001f);		/* voice gain minimum */
 		regmap_write(map, MT6331_AUDBUF_CFG1, 0x0900);
 		regmap_write(map, MT6331_AUDBUF_CFG2, 0x0022);
@@ -255,7 +266,7 @@ static int mt6331_hp_event(struct snd_soc_dapm_widget *w,
 		regmap_update_bits(map, MT6331_AUDDAC_CFG0, 0x000f, 0x000f);
 		udelay(100);
 		regmap_write(map, MT6331_AUDBUF_CFG0, 0xe141);
-		regmap_write(map, MT6331_ZCD_CON2, 0x0489);
+		regmap_write(map, MT6331_ZCD_CON2, mt6331_gain_reg(priv->hp_gain));
 		mt6331_dc_compensation(priv, true);
 		udelay(100);
 		regmap_write(map, MT6331_AUDBUF_CFG0, 0xe147);		/* HPL/HPR on */
@@ -282,6 +293,62 @@ static int mt6331_hp_event(struct snd_soc_dapm_widget *w,
 	}
 	return 0;
 }
+
+/* volumes: kept here, written while the output is on (its power-up sequence sets the gains) */
+static int mt6331_gain_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
+	struct mt6331_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+	unsigned int *gain = kcontrol->private_value ? priv->hp_gain : priv->lo_gain;
+
+	ucontrol->value.integer.value[0] = MT6331_GAIN_MAX - gain[0];
+	ucontrol->value.integer.value[1] = MT6331_GAIN_MAX - gain[1];
+	return 0;
+}
+
+static int mt6331_gain_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
+	struct mt6331_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+	bool hp = kcontrol->private_value;
+	unsigned int *gain = hp ? priv->hp_gain : priv->lo_gain;
+	long l = ucontrol->value.integer.value[0], r = ucontrol->value.integer.value[1];
+	unsigned int old0 = gain[0], old1 = gain[1];
+
+	if (l < 0 || l > MT6331_GAIN_MAX || r < 0 || r > MT6331_GAIN_MAX)
+		return -EINVAL;
+
+	gain[0] = MT6331_GAIN_MAX - l;
+	gain[1] = MT6331_GAIN_MAX - r;
+	if (hp && priv->hp_on)
+		regmap_update_bits(priv->regmap, MT6331_ZCD_CON2, 0xf9f, mt6331_gain_reg(gain));
+	else if (!hp && priv->lo_on)
+		regmap_update_bits(priv->regmap, MT6331_ZCD_CON1, 0xf9f, mt6331_gain_reg(gain));
+
+	return gain[0] != old0 || gain[1] != old1;
+}
+
+static int mt6331_gain_info(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_info *uinfo)
+{
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+	uinfo->count = 2;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = MT6331_GAIN_MAX;
+	return 0;
+}
+
+static const DECLARE_TLV_DB_SCALE(mt6331_gain_tlv, -1000, 100, 0);
+
+#define MT6331_GAIN_CONTROL(xname, hp) {					\
+	.iface = SNDRV_CTL_ELEM_IFACE_MIXER, .name = xname,			\
+	.access = SNDRV_CTL_ELEM_ACCESS_READWRITE | SNDRV_CTL_ELEM_ACCESS_TLV_READ, \
+	.tlv.p = mt6331_gain_tlv, .info = mt6331_gain_info,			\
+	.get = mt6331_gain_get, .put = mt6331_gain_put, .private_value = hp }
+
+static const struct snd_kcontrol_new mt6331_controls[] = {
+	MT6331_GAIN_CONTROL("Line Out Playback Volume", 0),
+	MT6331_GAIN_CONTROL("Headphone Playback Volume", 1),
+};
 
 static const struct snd_kcontrol_new mt6331_lineout_switch =
 	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0);
@@ -353,6 +420,8 @@ static struct snd_soc_dai_driver mt6331_dai_driver[] = {
 
 static const struct snd_soc_component_driver mt6331_component_driver = {
 	.name = "mt6331-sound",
+	.controls = mt6331_controls,
+	.num_controls = ARRAY_SIZE(mt6331_controls),
 	.dapm_widgets = mt6331_dapm_widgets,
 	.num_dapm_widgets = ARRAY_SIZE(mt6331_dapm_widgets),
 	.dapm_routes = mt6331_dapm_routes,
@@ -372,6 +441,8 @@ static int mt6331_platform_driver_probe(struct platform_device *pdev)
 	priv->dev = &pdev->dev;
 	priv->regmap = mt6397->regmap;
 	priv->dl_rate = 48000;
+	priv->lo_gain[0] = priv->lo_gain[1] = MT6331_GAIN_0DB;
+	priv->hp_gain[0] = priv->hp_gain[1] = MT6331_GAIN_0DB;
 	if (IS_ERR_OR_NULL(priv->regmap))
 		return -EINVAL;
 
