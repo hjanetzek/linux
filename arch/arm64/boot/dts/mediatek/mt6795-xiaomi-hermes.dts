@@ -132,6 +132,27 @@
 };
 
 &pio {
+	i2c2_pins: i2c2-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO43__FUNC_SDA2>,
+				 <PINMUX_GPIO44__FUNC_SCL2>;
+			bias-disable;
+		};
+	};
+
+	ts_pins: touchscreen-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO6__FUNC_GPIO6>;
+			input-enable;
+			bias-pull-up;
+		};
+
+		pins-reset {
+			pinmux = <PINMUX_GPIO102__FUNC_GPIO102>;
+			output-high;
+		};
+	};
+
 	pmic_int_pins: pmic-int-pins {
 		pins-int {
 			pinmux = <PINMUX_GPIO21__FUNC_GPIO21>;
@@ -265,6 +286,13 @@
 		mt6331regulator: regulators {
 			compatible = "mediatek,mt6331-regulator";
 
+			/* the touchscreen's supply (downstream CAP_TOUCH_VDD), left at 2.8 V by LK */
+			mt6331_vgp1_reg: ldo-vgp1 {
+				regulator-name = "vgp1";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
 			/* the U3 PHY's 1.0 V (downstream: MT6331_POWER_LDO_VUSB10, VOL_1000) */
 			mt6331_vusb10_reg: ldo-vusb10 {
 				regulator-name = "vusb10";
@@ -383,6 +411,25 @@
 			cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 					 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 		};
+	};
+};
+
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	status = "okay";
+
+	/* FocalTech FT5346 (FT5x46, chip ID 0x54), firmware in the chip */
+	touchscreen@38 {
+		compatible = "focaltech,ft5426";
+		reg = <0x38>;
+		interrupts-extended = <&pio 6 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&pio 102 GPIO_ACTIVE_LOW>;
+		vcc-supply = <&mt6331_vgp1_reg>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_pins>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <1920>;
 	};
 };
 
