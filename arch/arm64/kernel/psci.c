@@ -36,12 +36,21 @@ static int __init cpu_psci_cpu_prepare(unsigned int cpu)
 	return 0;
 }
 
+/*
+ * Platforms whose firmware's PSCI CPU_ON leaves powering up the CPU to the OS (MediaTek's
+ * ATF on MT6735/MT6795: "mt-boot" in their downstream kernels powers the core's MTCMOS
+ * domain through the SPM after the call) register this, from an early initcall.
+ */
+int (*psci_cpu_boot_post)(unsigned int cpu);
+
 static int cpu_psci_cpu_boot(unsigned int cpu)
 {
 	phys_addr_t pa_secondary_entry = __pa_symbol(secondary_entry);
 	int err = psci_ops.cpu_on(cpu_logical_map(cpu), pa_secondary_entry);
 	if (err && err != -EPERM)
 		pr_err("failed to boot CPU%d (%d)\n", cpu, err);
+	if (!err && psci_cpu_boot_post)
+		err = psci_cpu_boot_post(cpu);
 
 	return err;
 }
