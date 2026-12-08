@@ -2831,6 +2831,12 @@ config SND_SOC_ML26124
 	tristate
 	depends on I2C
 
+config SND_SOC_MT6331
+	tristate "MediaTek MT6331 audio codec"
+	depends on MFD_MT6397
+	help
+	  The audio codec part of the MediaTek MT6331 PMIC (MT6795 phones).
+
 config SND_SOC_MT6351
 	tristate "MediaTek MT6351 Codec"
 

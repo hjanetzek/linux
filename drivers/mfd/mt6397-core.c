@@ -206,6 +206,9 @@ static const struct mfd_cell mt6331_mt6332_devs[] = {
 		.num_resources = ARRAY_SIZE(mt6331_keys_resources),
 		.resources = mt6331_keys_resources,
 		.of_compatible = "mediatek,mt6331-keys"
+	}, {
+		.name = "mt6331-sound",
+		.of_compatible = "mediatek,mt6331-sound"
 	},
 };
 
