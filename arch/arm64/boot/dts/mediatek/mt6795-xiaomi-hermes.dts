@@ -379,6 +379,10 @@
 			};
 		};
 
+		mt6332_charger: charger {
+			compatible = "mediatek,mt6332-charger";
+		};
+
 		mt6331_codec: audio-codec {
 			compatible = "mediatek,mt6331-sound";
 		};
@@ -575,6 +579,7 @@
 	fuel-gauge@62 {
 		compatible = "cellwise,cw2015";
 		reg = <0x62>;
+		power-supplies = <&mt6332_charger>;
 	};
 };
 
