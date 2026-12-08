@@ -8,7 +8,8 @@
  * driver, every 5 s:
  * - kicks the watchdog (as MediaTek's kernel does every 10 s),
  * - reads the charger detection (the MT6331's CHRDET through its test mux, as MediaTek's
- *   kernel does),
+ *   kernel does; a change counts after two equal readings: it can read wrong once while
+ *   plugging in),
  * - stops charging (PWM off) on a charger or battery over-voltage or a hot battery, and marks
  *   the supply unhealthy until the charger is unplugged,
  * - reports online/status/current/voltage as a power_supply (the fuel gauge's supplier).
@@ -71,6 +72,7 @@ struct mt6332_charger {
 	struct delayed_work work;
 	struct mutex lock;
 	bool online;
+	bool detected;		/* the last reading: online changes after two equal ones */
 	bool fault;		/* charging stopped on a fault, until unplugged */
 	unsigned int sta5;
 };
@@ -120,7 +122,12 @@ static void mt6332_charger_poll(struct work_struct *work)
 	regmap_update_bits(map, MT6332_CHRWDT_CON0, MT6332_RG_CHRWDT_EN, MT6332_RG_CHRWDT_EN);
 	regmap_update_bits(map, MT6332_CHRWDT_CON0, MT6332_RG_CHRWDT_WR, MT6332_RG_CHRWDT_WR);
 
+	/* debounced: a plug in or out can read wrong once (seen right after plugging in) */
 	online = mt6332_charger_detect(chg);
+	if (online != chg->detected) {
+		chg->detected = online;
+		online = chg->online;
+	}
 	regmap_read(map, MT6332_STA_CON2, &sta2);
 	regmap_read(map, MT6332_STA_CON5, &sta5);
 	regmap_read(map, MT6332_STA_CON6, &sta6);
@@ -286,6 +293,7 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 		return -ENODEV;
 	mutex_init(&chg->lock);
 	platform_set_drvdata(pdev, chg);
+	chg->detected = chg->online = mt6332_charger_detect(chg);
 
 	cfg.drv_data = chg;
 	cfg.fwnode = dev_fwnode(&pdev->dev);
@@ -295,10 +303,13 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 				     "failed to register the power supply\n");
 
 	device_init_wakeup(&pdev->dev, true);
+	if (chg->online)
+		pm_stay_awake(&pdev->dev);
 
 	regmap_read(chg->regmap, MT6332_CHR_CON10, &ich);
 	regmap_read(chg->regmap, MT6332_CHR_CON11, &cv);
-	dev_info(&pdev->dev, "as the bootloader left it: %d mA, %d mV\n",
+	dev_info(&pdev->dev, "charger %s; as the bootloader left it: %d mA, %d mV\n",
+		 chg->online ? "plugged in" : "unplugged",
 		 mt6332_ich_to_ua(ich & MT6332_RG_ICH_SEL) / 1000,
 		 (int)(4600000 - (cv & MT6332_RG_CV_SEL) * 50000) / 1000);
 
