@@ -481,6 +481,19 @@ static const int mt8365_vts_index[MT8365_NUM_SENSORS] = { VTS1, VTS2, VTS3 };
  * data, and this indeed needs the temperatures of the individual banks
  * for making better decisions.
  */
+/*
+ * MT6795: the MT8173's thermal controller, sensors, mux codes and efuse calibration, with
+ * the downstream kernel's bank layout (ARM64: CPU, LTE, GPU, SoC) and the TS buffer in
+ * APMIXED TS_CON1 switched on (the bootloader leaves TS_CON1[5:4] = 3, buffer off: the
+ * controller then reads tiny values)
+ */
+static const int mt6795_bank_data[MT8173_NUM_ZONES][3] = {
+	{ MT8173_TS1, MT8173_TS2 },
+	{ MT8173_TS4, MT8173_TSABB },
+	{ MT8173_TS3, MT8173_TS4 },
+	{ MT8173_TS1, MT8173_TS2, MT8173_TS3 },
+};
+
 static const struct mtk_thermal_data mt8173_thermal_data = {
 	.auxadc_channel = MT8173_TEMP_AUXADC_CHANNEL,
 	.num_banks = MT8173_NUM_ZONES,
@@ -521,6 +534,30 @@ static const struct mtk_thermal_data mt8173_thermal_data = {
  * Voltage Scaling) unit makes its decisions based on the same bank
  * data.
  */
+static const struct mtk_thermal_data mt6795_thermal_data = {
+	.auxadc_channel = MT8173_TEMP_AUXADC_CHANNEL,
+	.num_banks = MT8173_NUM_ZONES,
+	.num_sensors = MT8173_NUM_SENSORS,
+	.vts_index = mt8173_vts_index,
+	.cali_val = MT8173_CALIBRATION,
+	.num_controller = MT8173_NUM_CONTROLLER,
+	.controller_offset = mt8173_tc_offset,
+	.need_switch_bank = true,
+	.bank_data = {
+		{ .num_sensors = 2, .sensors = mt6795_bank_data[0], },
+		{ .num_sensors = 2, .sensors = mt6795_bank_data[1], },
+		{ .num_sensors = 2, .sensors = mt6795_bank_data[2], },
+		{ .num_sensors = 3, .sensors = mt6795_bank_data[3], },
+	},
+	.msr = mt8173_msr,
+	.adcpnp = mt8173_adcpnp,
+	.sensor_mux_values = mt8173_mux_values,
+	.version = MTK_THERMAL_V1,
+	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON1,
+	.apmixed_buffer_ctl_mask = GENMASK(31, 6) | GENMASK(3, 0),
+	.apmixed_buffer_ctl_set = 0,
+};
+
 static const struct mtk_thermal_data mt2701_thermal_data = {
 	.auxadc_channel = MT2701_TEMP_AUXADC_CHANNEL,
 	.num_banks = 1,
@@ -1133,6 +1170,10 @@ out:
 }
 
 static const struct of_device_id mtk_thermal_of_match[] = {
+	{
+		.compatible = "mediatek,mt6795-thermal",
+		.data = (void *)&mt6795_thermal_data,
+	},
 	{
 		.compatible = "mediatek,mt8173-thermal",
 		.data = (void *)&mt8173_thermal_data,
