@@ -8,6 +8,7 @@
  * Author: Chunfeng Yun <chunfeng.yun@mediatek.com>
  */
 
+#include <linux/of.h>
 #include <linux/dma-mapping.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -577,6 +578,13 @@ static void get_ep_fifo_config(struct mtu3 *mtu)
 		bitmap_zero(rx_fifo->bitmap, MTU3_FIFO_BIT_SIZE);
 		mtu->slot = MTU3_U2_IP_SLOT_DEFAULT;
 	}
+
+	/*
+	 * Old U3 IPs (MT6795, IP version 0x0) don't double-buffer bulk endpoints correctly:
+	 * transfers of more than one packet arrived broken with 2 slots; downstream uses 1
+	 */
+	if (of_property_read_bool(mtu->dev->of_node, "mediatek,single-fifo-slot"))
+		mtu->slot = 1;
 
 	dev_dbg(mtu->dev, "%s, TX: base-%d, limit-%d; RX: base-%d, limit-%d\n",
 		__func__, tx_fifo->base, tx_fifo->limit,
