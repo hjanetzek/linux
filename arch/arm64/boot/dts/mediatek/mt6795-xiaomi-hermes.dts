@@ -17,6 +17,7 @@
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/thermal/thermal.h>
 #include <dt-bindings/phy/phy.h>
 #include "mt6795.dtsi"
@@ -114,6 +115,13 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&speaker_amp_pins>;
 		sound-name-prefix = "Speaker Amp";
+	};
+
+	vibrator {
+		compatible = "regulator-haptic";
+		haptic-supply = <&mt6331_vibr_reg>;
+		min-microvolt = <3000000>;
+		max-microvolt = <3000000>;
 	};
 
 	sound {
@@ -351,6 +359,13 @@
 				regulator-max-microvolt = <2800000>;
 			};
 
+			/* the vibrator motor (downstream: vib_vol 6, 3.0 V) */
+			mt6331_vibr_reg: ldo-vibr {
+				regulator-name = "vibr";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+			};
+
 			/* the U3 PHY's 1.0 V (downstream: MT6331_POWER_LDO_VUSB10, VOL_1000) */
 			mt6331_vusb10_reg: ldo-vusb10 {
 				regulator-name = "vusb10";
@@ -393,6 +408,31 @@
 			io-channel-names = "baton";
 			mediatek,ntc-pullup-ohms = <68000>;
 			mediatek,ntc-pullup-microvolt = <2800000>;
+		};
+
+		/* the notification LED: red, green, blue on the MT6331's ISINK0-2 (downstream cust_leds) */
+		leds {
+			compatible = "mediatek,mt6331-led";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			led@0 {
+				reg = <0>;
+				color = <LED_COLOR_ID_RED>;
+				function = LED_FUNCTION_INDICATOR;
+			};
+
+			led@1 {
+				reg = <1>;
+				color = <LED_COLOR_ID_GREEN>;
+				function = LED_FUNCTION_INDICATOR;
+			};
+
+			led@2 {
+				reg = <2>;
+				color = <LED_COLOR_ID_BLUE>;
+				function = LED_FUNCTION_INDICATOR;
+			};
 		};
 
 		mt6331_codec: audio-codec {

@@ -205,6 +205,9 @@ static const struct mfd_cell mt6331_mt6332_devs[] = {
 		.resources = mt6331_rtc_resources,
 		.of_compatible = "mediatek,mt6331-rtc",
 	}, {
+		.name = "mt6323-led",
+		.of_compatible = "mediatek,mt6331-led"
+	}, {
 		.name = "mt6331-pwrc",
 		.num_resources = ARRAY_SIZE(mt6331_pwrc_resources),
 		.resources = mt6331_pwrc_resources,
