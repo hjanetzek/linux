@@ -1064,12 +1064,33 @@ static const struct mtk_base_irq_data irq_data[MT8173_AFE_IRQ_NUM] = {
 	},
 };
 
+/*
+ * Mixer controls (the interconnect) are written whenever userspace likes, also while the AFE is
+ * runtime suspended: its registers can't be accessed then (MT6795: the bus hangs, the watchdog
+ * resets the SoC). Cache the interconnect registers and keep the regmap cache-only while
+ * suspended; everything else is volatile and only touched while the AFE runs.
+ */
+static bool mt8173_afe_volatile_reg(struct device *dev, unsigned int reg)
+{
+	switch (reg) {
+	case AFE_CONN1:
+	case AFE_CONN2:
+	case AFE_CONN3:
+	case AFE_CONN7:
+	case AFE_CONN8:
+		return false;
+	default:
+		return true;
+	}
+}
+
 static const struct regmap_config mt8173_afe_regmap_config = {
 	.reg_bits = 32,
 	.reg_stride = 4,
 	.val_bits = 32,
 	.max_register = AFE_ADDA2_TOP_CON0,
-	.cache_type = REGCACHE_NONE,
+	.volatile_reg = mt8173_afe_volatile_reg,
+	.cache_type = REGCACHE_FLAT,
 };
 
 static irqreturn_t mt8173_afe_irq_handler(int irq, void *dev_id)
@@ -1122,6 +1143,9 @@ static int mt8173_afe_runtime_suspend(struct device *dev)
 	/* disable AFE */
 	regmap_update_bits(afe->regmap, AFE_DAC_CON0, 0x1, 0);
 
+	regcache_cache_only(afe->regmap, true);
+	regcache_mark_dirty(afe->regmap);
+
 	/* disable AFE clk */
 	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0,
 			   AUD_TCON0_PDN_AFE, AUD_TCON0_PDN_AFE);
@@ -1167,6 +1191,9 @@ static int mt8173_afe_runtime_resume(struct device *dev)
 	ret = clk_prepare_enable(afe_priv->clocks[MT8173_CLK_I2S2_M]);
 	if (ret)
 		goto err_i2s2_m;
+
+	regcache_cache_only(afe->regmap, false);
+	regcache_sync(afe->regmap);
 
 	/* enable AFE clk */
 	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, AUD_TCON0_PDN_AFE, 0);
@@ -1256,6 +1283,8 @@ static int mt8173_afe_pcm_dev_probe(struct platform_device *pdev)
 					    &mt8173_afe_regmap_config);
 	if (IS_ERR(afe->regmap))
 		return PTR_ERR(afe->regmap);
+	/* suspended until the first runtime resume */
+	regcache_cache_only(afe->regmap, true);
 
 	/* initial audio related clock */
 	ret = mt8173_afe_init_audio_clk(afe);
