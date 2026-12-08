@@ -111,6 +111,9 @@
 
 #define U3P_U2PHYDTM1		0x06C
 #define P2C_RG_UART_EN			BIT(16)
+#define P2C_FORCE_VBUSVALID	BIT(13)
+#define P2C_FORCE_SESSEND	BIT(12)
+#define P2C_FORCE_AVALID	BIT(10)
 #define P2C_FORCE_IDDIG		BIT(9)
 #define P2C_RG_VBUSVALID		BIT(5)
 #define P2C_RG_SESSEND			BIT(4)
@@ -131,6 +134,7 @@
 
 #define U3P_U3_PHYA_REG0	0x000
 #define P3A_RG_IEXT_INTR		GENMASK(15, 10)
+#define P3A_RG_U3_VUSB10_ON		BIT(5)
 #define P3A_RG_CLKDRV_OFF		GENMASK(3, 2)
 
 #define U3P_U3_PHYA_REG1	0x004
@@ -293,6 +297,8 @@ struct mtk_phy_pdata {
 	bool sw_efuse_supported;
 	u8 slew_ref_clock_mhz;
 	u8 slew_rate_coefficient;
+	/* MT6795: the U3 PHYA needs RG_SSUSB_VUSB10_ON (else the U3 MAC, and the U2 link, stays in reset) */
+	bool u3_vusb10_on;
 	enum mtk_phy_version version;
 };
 
@@ -300,6 +306,8 @@ struct u2phy_banks {
 	void __iomem *misc;
 	void __iomem *fmreg;
 	void __iomem *com;
+	/* the digital part (DCR, DTM, the GPIO bits of ACR4): in com, or a window of its own */
+	void __iomem *dig;
 };
 
 struct u3phy_banks {
@@ -310,6 +318,14 @@ struct u3phy_banks {
 };
 
 struct mtk_phy_instance {
+	/*
+	 * Optional second register region of a port (v1 only): MT6795 splits each PHY over two
+	 * SIF windows, the infra one (0x11280000: U2 digital part at +0x800, frequency meter at
+	 * +0x100, U3 PHYD at +0x900, SPLLC at +0x000) and the top_ao one (0x11290000: U2 analog
+	 * part, U3 PHYA)
+	 */
+	void __iomem *port_base2;
+	void __iomem *page2;
 	struct phy *phy;
 	void __iomem *port_base;
 	union {
@@ -796,6 +812,10 @@ static void u3_phy_instance_init(struct mtk_tphy *tphy,
 
 	mtk_phy_update_field(phyd + U3P_U3_PHYD_RXDET2, P3D_RG_RXDET_STB2_SET_P3, 0x10);
 
+	/* after VUSB10 is up (as the downstream kernel does) */
+	if (tphy->pdata->u3_vusb10_on)
+		mtk_phy_set_bits(phya + U3P_U3_PHYA_REG0, P3A_RG_U3_VUSB10_ON);
+
 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, instance->index);
 }
 
@@ -826,29 +846,29 @@ static void u2_phy_instance_init(struct mtk_tphy *tphy,
 	u32 index = instance->index;
 
 	/* switch to USB function, and enable usb pll */
-	mtk_phy_clear_bits(com + U3P_U2PHYDTM0, P2C_FORCE_UART_EN | P2C_FORCE_SUSPENDM);
+	mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM0, P2C_FORCE_UART_EN | P2C_FORCE_SUSPENDM);
 
-	mtk_phy_clear_bits(com + U3P_U2PHYDTM0,
+	mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM0,
 			   P2C_RG_XCVRSEL | P2C_RG_DATAIN | P2C_DTM0_PART_MASK);
 
-	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_UART_EN);
+	mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM1, P2C_RG_UART_EN);
 
 	mtk_phy_set_bits(com + U3P_USBPHYACR0, PA0_RG_USB20_INTR_EN);
 
 	/* disable switch 100uA current to SSUSB */
 	mtk_phy_clear_bits(com + U3P_USBPHYACR5, PA5_RG_U2_HS_100U_U3_EN);
 
-	mtk_phy_clear_bits(com + U3P_U2PHYACR4, P2C_U2_GPIO_CTR_MSK);
+	mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYACR4, P2C_U2_GPIO_CTR_MSK);
 
 	if (tphy->pdata->avoid_rx_sen_degradation) {
 		if (!index) {
 			mtk_phy_set_bits(com + U3P_USBPHYACR2, PA2_RG_SIF_U2PLL_FORCE_EN);
 
-			mtk_phy_clear_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
+			mtk_phy_clear_bits(u2_banks->dig + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
 		} else {
-			mtk_phy_set_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
+			mtk_phy_set_bits(u2_banks->dig + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
 
-			mtk_phy_set_bits(com + U3P_U2PHYDTM0,
+			mtk_phy_set_bits(u2_banks->dig + U3P_U2PHYDTM0,
 					 P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
 		}
 	}
@@ -860,6 +880,17 @@ static void u2_phy_instance_init(struct mtk_tphy *tphy,
 
 	/* Workaround only for mt8195, HW fix it for others (V3) */
 	u2_phy_pll_26m_set(tphy, instance);
+
+	/*
+	 * Boards without VBUS detection at the PHY (MT6795 phones: the PMIC's charger detection
+	 * decides; the downstream kernel forces these too): VBUS and A valid, no session end
+	 */
+	if (of_property_read_bool(instance->phy->dev.of_node, "mediatek,force-vbus")) {
+		mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM1, P2C_RG_SESSEND);
+		mtk_phy_set_bits(u2_banks->dig + U3P_U2PHYDTM1,
+				 P2C_FORCE_VBUSVALID | P2C_FORCE_SESSEND | P2C_FORCE_AVALID |
+				 P2C_RG_VBUSVALID | P2C_RG_AVALID);
+	}
 
 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
 }
@@ -874,14 +905,14 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
 	/* OTG Enable */
 	mtk_phy_set_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
 
-	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+	mtk_phy_set_bits(u2_banks->dig + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
 
-	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
+	mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM1, P2C_RG_SESSEND);
 
 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
-		mtk_phy_set_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
+		mtk_phy_set_bits(u2_banks->dig + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
 
-		mtk_phy_set_bits(com + U3P_U2PHYDTM0, P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
+		mtk_phy_set_bits(u2_banks->dig + U3P_U2PHYDTM0, P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
 	}
 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
 }
@@ -896,14 +927,14 @@ static void u2_phy_instance_power_off(struct mtk_tphy *tphy,
 	/* OTG Disable */
 	mtk_phy_clear_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
 
-	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+	mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
 
-	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
+	mtk_phy_set_bits(u2_banks->dig + U3P_U2PHYDTM1, P2C_RG_SESSEND);
 
 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
-		mtk_phy_clear_bits(com + U3P_U2PHYDTM0, P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
+		mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM0, P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
 
-		mtk_phy_clear_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
+		mtk_phy_clear_bits(u2_banks->dig + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
 	}
 
 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
@@ -913,13 +944,12 @@ static void u2_phy_instance_exit(struct mtk_tphy *tphy,
 	struct mtk_phy_instance *instance)
 {
 	struct u2phy_banks *u2_banks = &instance->u2_banks;
-	void __iomem *com = u2_banks->com;
 	u32 index = instance->index;
 
 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
-		mtk_phy_clear_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
+		mtk_phy_clear_bits(u2_banks->dig + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
 
-		mtk_phy_clear_bits(com + U3P_U2PHYDTM0, P2C_FORCE_SUSPENDM);
+		mtk_phy_clear_bits(u2_banks->dig + U3P_U2PHYDTM0, P2C_FORCE_SUSPENDM);
 	}
 }
 
@@ -930,7 +960,7 @@ static void u2_phy_instance_set_mode(struct mtk_tphy *tphy,
 	struct u2phy_banks *u2_banks = &instance->u2_banks;
 	u32 tmp;
 
-	tmp = readl(u2_banks->com + U3P_U2PHYDTM1);
+	tmp = readl(u2_banks->dig + U3P_U2PHYDTM1);
 	switch (mode) {
 	case PHY_MODE_USB_DEVICE:
 		tmp |= P2C_FORCE_IDDIG | P2C_RG_IDDIG;
@@ -945,7 +975,7 @@ static void u2_phy_instance_set_mode(struct mtk_tphy *tphy,
 	default:
 		return;
 	}
-	writel(tmp, u2_banks->com + U3P_U2PHYDTM1);
+	writel(tmp, u2_banks->dig + U3P_U2PHYDTM1);
 }
 
 static void pcie_phy_instance_init(struct mtk_tphy *tphy,
@@ -1079,6 +1109,11 @@ static void phy_v1_banks_init(struct mtk_tphy *tphy,
 		u2_banks->misc = NULL;
 		u2_banks->fmreg = tphy->sif_base + SSUSB_SIFSLV_V1_U2FREQ;
 		u2_banks->com = instance->port_base + SSUSB_SIFSLV_V1_U2PHY_COM;
+		u2_banks->dig = u2_banks->com;
+		if (instance->port_base2) {
+			u2_banks->dig = instance->port_base2;
+			u2_banks->fmreg = instance->page2 + SSUSB_SIFSLV_V1_U2FREQ;
+		}
 		break;
 	case PHY_TYPE_USB3:
 	case PHY_TYPE_PCIE:
@@ -1086,6 +1121,10 @@ static void phy_v1_banks_init(struct mtk_tphy *tphy,
 		u3_banks->chip = tphy->sif_base + SSUSB_SIFSLV_V1_CHIP;
 		u3_banks->phyd = instance->port_base + SSUSB_SIFSLV_V1_U3PHYD;
 		u3_banks->phya = instance->port_base + SSUSB_SIFSLV_V1_U3PHYA;
+		if (instance->port_base2) {
+			u3_banks->phyd = instance->port_base2;
+			u3_banks->spllc = instance->page2 + SSUSB_SIFSLV_V1_SPLLC;
+		}
 		break;
 	case PHY_TYPE_SATA:
 		u3_banks->phyd = instance->port_base + SSUSB_SIFSLV_V1_U3PHYD;
@@ -1159,7 +1198,7 @@ static void u2_phy_props_set(struct mtk_tphy *tphy,
 	void __iomem *com = u2_banks->com;
 
 	if (instance->bc12_en) /* BC1.2 path Enable */
-		mtk_phy_set_bits(com + U3P_U2PHYBC12C, P2C_RG_CHGDT_EN);
+		mtk_phy_set_bits(u2_banks->dig + U3P_U2PHYBC12C, P2C_RG_CHGDT_EN);
 
 	if (tphy->pdata->version < MTK_PHY_V3 && instance->eye_src)
 		mtk_phy_update_field(com + U3P_USBPHYACR5, PA5_RG_U2_HSTX_SRCTRL,
@@ -1545,6 +1584,14 @@ static const struct mtk_phy_pdata mt8173_pdata = {
 	.version = MTK_PHY_V1,
 };
 
+static const struct mtk_phy_pdata mt6795_pdata = {
+	.avoid_rx_sen_degradation = true,
+	.slew_ref_clock_mhz = 26,
+	.slew_rate_coefficient = 28,
+	.u3_vusb10_on = true,
+	.version = MTK_PHY_V1,
+};
+
 static const struct mtk_phy_pdata mt8195_pdata = {
 	.sw_pll_48m_to_26m = true,
 	.sw_efuse_supported = true,
@@ -1554,6 +1601,7 @@ static const struct mtk_phy_pdata mt8195_pdata = {
 static const struct of_device_id mtk_tphy_id_table[] = {
 	{ .compatible = "mediatek,mt2701-u3phy", .data = &tphy_v1_pdata },
 	{ .compatible = "mediatek,mt2712-u3phy", .data = &tphy_v2_pdata },
+	{ .compatible = "mediatek,mt6795-u3phy", .data = &mt6795_pdata },
 	{ .compatible = "mediatek,mt8173-u3phy", .data = &mt8173_pdata },
 	{ .compatible = "mediatek,mt8195-tphy", .data = &mt8195_pdata },
 	{ .compatible = "mediatek,generic-tphy-v1", .data = &tphy_v1_pdata },
@@ -1641,6 +1689,15 @@ static int mtk_tphy_probe(struct platform_device *pdev)
 		instance->port_base = devm_ioremap_resource(subdev, &res);
 		if (IS_ERR(instance->port_base))
 			return PTR_ERR(instance->port_base);
+
+		/* the optional second window (shared with other users of that SIF: no request) */
+		if (!of_address_to_resource(child_np, 1, &res)) {
+			instance->port_base2 = devm_ioremap(subdev, res.start,
+							    resource_size(&res));
+			instance->page2 = devm_ioremap(subdev, res.start & ~0xfffULL, 0x1000);
+			if (!instance->port_base2 || !instance->page2)
+				return -ENOMEM;
+		}
 
 		instance->phy = phy;
 		instance->index = port;

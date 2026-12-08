@@ -96,6 +96,14 @@ config SND_SOC_MT8173
 	  Select Y if you have such device.
 	  Ex: MT8173
 
+config SND_SOC_MT6795_MT6331
+	tristate "ASoC Audio driver for MT6795 with the MT6331 codec"
+	depends on SND_SOC_MT8173 && MFD_MT6397
+	select SND_SOC_MT6331
+	help
+	  The MT6795's internal audio: the AFE with the MT6331 PMIC codec (speaker line-out,
+	  headphones), as on the Xiaomi Redmi Note 2.
+
 config SND_SOC_MT8173_MAX98090
 	tristate "ASoC Audio driver for MT8173 with MAX98090 codec"
 	depends on SND_SOC_MT8173 && I2C

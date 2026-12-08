@@ -705,6 +705,14 @@ config CHARGER_MP2629
 	  Battery charger. This driver provides Battery charger power management
 	  functions on the systems.
 
+config CHARGER_MT6332
+	tristate "MediaTek MT6332 charger (minimal)"
+	depends on MFD_MT6397
+	help
+	  The switching charger of the MediaTek MT6332 PMIC (MT6795 phones): keeps charging as the
+	  bootloader set it up (its watchdog kicked, stopped on over-voltage or a hot battery) and
+	  reports it as a power supply.
+
 config CHARGER_MT6360
 	tristate "Mediatek MT6360 Charger Driver"
 	depends on MFD_MT6360

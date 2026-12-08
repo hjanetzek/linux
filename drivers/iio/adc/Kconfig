@@ -1198,6 +1198,13 @@ config MEDIATEK_MT6323_AUXADC
 	  This driver can also be built as a module. If so, the module will be
 	  called mt6323-auxadc.
 
+config MEDIATEK_MT6332_AUXADC
+	tristate "MediaTek MT6332 AUXADC"
+	depends on MFD_MT6397
+	help
+	  The AUXADC of the MediaTek MT6332 PMIC (MT6795 phones): battery voltage and NTC,
+	  charger input, the PMIC's temperature sensor.
+
 config MEDIATEK_MT6359_AUXADC
 	tristate "MediaTek MT6359 PMIC AUXADC driver"
 	depends on MFD_MT6397

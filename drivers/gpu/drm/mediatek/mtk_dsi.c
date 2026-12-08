@@ -649,10 +649,13 @@ static irqreturn_t mtk_dsi_irq(int irq, void *dev_id)
 	status = readl(dsi->regs + DSI_INTSTA) & flag;
 
 	if (status) {
+		int n = 10000;
+
+		/* bounded: a video mode stream left running keeps DSI_BUSY set */
 		do {
 			mtk_dsi_mask(dsi, DSI_RACK, RACK, RACK);
 			tmp = readl(dsi->regs + DSI_INTSTA);
-		} while (tmp & DSI_BUSY);
+		} while ((tmp & DSI_BUSY) && --n);
 
 		mtk_dsi_mask(dsi, DSI_INTSTA, status, 0);
 		mtk_dsi_irq_data_set(dsi, status);
@@ -737,6 +740,8 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		       dsi->regs + dsi->driver_data->reg_shadow_dbg_off);
 
 	mtk_dsi_reset_engine(dsi);
+	/* the bootloader may have left it in video mode: commands first */
+	mtk_dsi_set_cmd_mode(dsi);
 	mtk_dsi_phy_timconfig(dsi);
 
 	mtk_dsi_ps_control(dsi, true);
@@ -1250,6 +1255,19 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	ret = mipi_dsi_host_register(&dsi->host);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "Failed to register DSI host\n");
+
+	/*
+	 * The bootloader may leave the DSI running (a boot logo in video mode) with its interrupts
+	 * enabled: mask and acknowledge them before the handler is installed.
+	 */
+	if (!clk_prepare_enable(dsi->engine_clk)) {
+		if (!clk_prepare_enable(dsi->digital_clk)) {
+			writel(0, dsi->regs + DSI_INTEN);
+			writel(0, dsi->regs + DSI_INTSTA);
+			clk_disable_unprepare(dsi->digital_clk);
+		}
+		clk_disable_unprepare(dsi->engine_clk);
+	}
 
 	ret = devm_request_irq(&pdev->dev, irq_num, mtk_dsi_irq,
 			       IRQF_TRIGGER_NONE, dev_name(&pdev->dev), dsi);

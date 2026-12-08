@@ -44,6 +44,12 @@ struct mtk_cpu_dvfs_info {
 	struct regulator *sram_reg;
 	struct clk *cpu_clk;
 	struct clk *inter_clk;
+	/*
+	 * Optional ("cpu-shared"): another CPU mux on the same PLL, e.g. MT6795's cluster 1
+	 * (both clusters run from ARMCA15PLL as one DVFS domain): it goes to the intermediate
+	 * clock too while the PLL changes
+	 */
+	struct clk *shared_clk;
 	struct list_head list_head;
 	int intermediate_voltage;
 	bool need_voltage_tracking;
@@ -269,9 +275,20 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 		mtk_cpufreq_set_voltage(info, pre_vproc);
 		goto out;
 	}
+	if (info->shared_clk) {
+		ret = clk_set_parent(info->shared_clk, info->inter_clk);
+		if (ret) {
+			dev_err(cpu_dev, "failed to re-parent the shared cpu clock!\n");
+			clk_set_parent(cpu_clk, armpll);
+			mtk_cpufreq_set_voltage(info, pre_vproc);
+			goto out;
+		}
+	}
 
 	/* Set the original PLL to target rate. */
 	ret = clk_set_rate(armpll, freq_hz);
+	if (info->shared_clk)
+		clk_set_parent(info->shared_clk, armpll);
 	if (ret) {
 		dev_err(cpu_dev,
 			"cpu%d: failed to scale cpu clock rate!\n", policy->cpu);
@@ -407,6 +424,12 @@ static int mtk_cpu_dvfs_info_init(struct mtk_cpu_dvfs_info *info, int cpu)
 		ret = PTR_ERR(info->cpu_clk);
 		dev_err_probe(cpu_dev, ret, "cpu%d: failed to get cpu clk\n", cpu);
 		goto out_put_cci_dev;
+	}
+
+	info->shared_clk = clk_get_optional(cpu_dev, "cpu-shared");
+	if (IS_ERR(info->shared_clk)) {
+		ret = PTR_ERR(info->shared_clk);
+		goto out_free_mux_clock;
 	}
 
 	info->inter_clk = clk_get(cpu_dev, "intermediate");
@@ -749,6 +772,7 @@ static const struct of_device_id mtk_cpufreq_machines[] __initconst __maybe_unus
 	{ .compatible = "mediatek,mt2712", .data = &mt2701_platform_data },
 	{ .compatible = "mediatek,mt7622", .data = &mt7622_platform_data },
 	{ .compatible = "mediatek,mt7623", .data = &mt7623_platform_data },
+	{ .compatible = "mediatek,mt6795", .data = &mt2701_platform_data },
 	{ .compatible = "mediatek,mt7988a", .data = &mt7988_platform_data },
 	{ .compatible = "mediatek,mt8167", .data = &mt8516_platform_data },
 	{ .compatible = "mediatek,mt817x", .data = &mt2701_platform_data },

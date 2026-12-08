@@ -60,7 +60,15 @@
 #define AFE_HDMI_OUT_CUR	0x0378
 #define AFE_HDMI_OUT_END	0x037c
 
+#define AFE_ADDA_DL_SRC2_CON0	0x0108
+#define AFE_ADDA_DL_SRC2_CON1	0x010c
+#define AFE_ADDA_UL_SRC_CON0	0x0114
 #define AFE_ADDA_TOP_CON0	0x0120
+#define AFE_ADDA_UL_DL_CON0	0x0124
+#define AFE_ADDA_NEWIF_CFG0	0x0138
+#define AFE_ADDA_NEWIF_CFG1	0x013c
+#define AFE_ADDA_PREDIS_CON0	0x0260
+#define AFE_ADDA_PREDIS_CON1	0x0264
 #define AFE_ADDA2_TOP_CON0	0x0600
 
 #define AFE_HDMI_OUT_CON0	0x0370
@@ -80,6 +88,7 @@
 #define AFE_IRQ_STATUS_BITS	0xff
 
 /* AUDIO_TOP_CON0 (0x0000) */
+#define AUD_TCON0_PDN_ADC		(0x1 << 24)
 #define AUD_TCON0_PDN_SPDF		(0x1 << 21)
 #define AUD_TCON0_PDN_HDMI		(0x1 << 20)
 #define AUD_TCON0_PDN_24M		(0x1 << 9)
@@ -514,6 +523,134 @@ static int mt8173_irq_fs(struct snd_pcm_substream *substream, unsigned int rate)
 }
 
 /* BE DAIs */
+/*
+ * ADDA: the AFE's own DAC/ADC path (DL SRC2, UL SRC) to an analog codec in the PMIC, as
+ * MT6795 phones use it (the MT6331 codec part). Sequences from MediaTek's MT6795 kernel
+ * (SetDLSrc2, SetI2SDacOut/Enable, SetI2SAdcIn/Enable).
+ */
+static const unsigned int mt8173_afe_adda_dl_rates[] = {
+	8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000,
+};
+
+static int mt8173_afe_adda_dl_fs(unsigned int rate)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(mt8173_afe_adda_dl_rates); i++)
+		if (mt8173_afe_adda_dl_rates[i] == rate)
+			return i;
+	return -EINVAL;
+}
+
+static int mt8173_afe_adda_ul_fs(unsigned int rate)
+{
+	switch (rate) {
+	case 8000:
+		return 0;
+	case 16000:
+		return 1;
+	case 32000:
+		return 2;
+	case 48000:
+		return 3;
+	default:
+		return -EINVAL;
+	}
+}
+
+static void mt8173_afe_adda_ul_dl_update(struct mtk_base_afe *afe, struct snd_soc_dai *dai)
+{
+	/* the ADDA block: on while either direction runs */
+	regmap_update_bits(afe->regmap, AFE_ADDA_UL_DL_CON0, 0x1,
+			   snd_soc_dai_active(dai) ? 0x1 : 0x0);
+}
+
+static int mt8173_afe_adda_startup(struct snd_pcm_substream *substream,
+				   struct snd_soc_dai *dai)
+{
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
+
+	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0,
+			   AUD_TCON0_PDN_22M | AUD_TCON0_PDN_24M, 0);
+	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
+		regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, AUD_TCON0_PDN_ADC, 0);
+	return 0;
+}
+
+static void mt8173_afe_adda_shutdown(struct snd_pcm_substream *substream,
+				     struct snd_soc_dai *dai)
+{
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
+
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+		regmap_update_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON0, 0x1, 0);
+		regmap_update_bits(afe->regmap, AFE_I2S_CON1, AFE_I2S_CON1_EN, 0);
+	} else {
+		regmap_update_bits(afe->regmap, AFE_ADDA_UL_SRC_CON0, 0x1, 0);
+		regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, AUD_TCON0_PDN_ADC,
+				   AUD_TCON0_PDN_ADC);
+	}
+	/* the dai is still counted active for this stream here */
+	if (snd_soc_dai_active(dai) <= 1)
+		regmap_update_bits(afe->regmap, AFE_ADDA_UL_DL_CON0, 0x1, 0);
+}
+
+static int mt8173_afe_adda_prepare(struct snd_pcm_substream *substream,
+				   struct snd_soc_dai *dai)
+{
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
+	unsigned int rate = substream->runtime->rate;
+	int fs, i2s_fs;
+	u32 val;
+
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+		fs = mt8173_afe_adda_dl_fs(rate);
+		i2s_fs = mt8173_afe_i2s_fs(rate);
+		if (fs < 0 || i2s_fs < 0)
+			return -EINVAL;
+
+		regmap_write(afe->regmap, AFE_ADDA_PREDIS_CON0, 0);
+		regmap_write(afe->regmap, AFE_ADDA_PREDIS_CON1, 0);
+
+		/* rate, ch1/ch2 gain on, -0.3 dB; 8 and 16 kHz: voice mode */
+		val = (fs << 28) | (0x3 << 24) | (0x3 << 11) | BIT(1);
+		if (rate == 8000 || rate == 16000)
+			val |= BIT(5);
+		regmap_write(afe->regmap, AFE_ADDA_DL_SRC2_CON0, val);
+		regmap_write(afe->regmap, AFE_ADDA_DL_SRC2_CON1, 0xf74f0000);
+
+		/* the DAC's I2S: rate, I2S format, 32 bit */
+		regmap_write(afe->regmap, AFE_I2S_CON1, AFE_I2S_CON1_RATE(i2s_fs) |
+			     AFE_I2S_CON1_FORMAT_I2S | BIT(1));
+
+		regmap_update_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON0, 0x1, 0x1);
+		regmap_update_bits(afe->regmap, AFE_I2S_CON1, AFE_I2S_CON1_EN,
+				   AFE_I2S_CON1_EN);
+	} else {
+		fs = mt8173_afe_adda_ul_fs(rate);
+		if (fs < 0)
+			return -EINVAL;
+
+		/* internal ADC */
+		regmap_update_bits(afe->regmap, AFE_ADDA_TOP_CON0, 0x1, 0);
+		regmap_update_bits(afe->regmap, AFE_ADDA_UL_SRC_CON0, 0x001e0000,
+				   (fs << 19) | (fs << 17));
+		regmap_write(afe->regmap, AFE_ADDA_NEWIF_CFG0, 0x03f87201);
+		regmap_update_bits(afe->regmap, AFE_ADDA_NEWIF_CFG1, 0x00000c00,
+				   (fs < 3 ? 1 : 3) << 10);
+		regmap_update_bits(afe->regmap, AFE_ADDA_UL_SRC_CON0, 0x1, 0x1);
+	}
+
+	mt8173_afe_adda_ul_dl_update(afe, dai);
+	return 0;
+}
+
+static const struct snd_soc_dai_ops mt8173_afe_adda_ops = {
+	.startup	= mt8173_afe_adda_startup,
+	.shutdown	= mt8173_afe_adda_shutdown,
+	.prepare	= mt8173_afe_adda_prepare,
+};
+
 static const struct snd_soc_dai_ops mt8173_afe_i2s_ops = {
 	.startup	= mt8173_afe_i2s_startup,
 	.shutdown	= mt8173_afe_i2s_shutdown,
@@ -571,6 +708,25 @@ static struct snd_soc_dai_driver mt8173_afe_pcm_dais[] = {
 		},
 		.ops = &mt8173_afe_i2s_ops,
 		.symmetric_rate = 1,
+	}, {
+		.name = "ADDA",
+		.id = MT8173_AFE_IO_PMIC,
+		.playback = {
+			.stream_name = "ADDA Playback",
+			.channels_min = 1,
+			.channels_max = 2,
+			.rates = SNDRV_PCM_RATE_8000_48000,
+			.formats = SNDRV_PCM_FMTBIT_S16_LE,
+		},
+		.capture = {
+			.stream_name = "ADDA Capture",
+			.channels_min = 1,
+			.channels_max = 2,
+			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
+				 SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_48000,
+			.formats = SNDRV_PCM_FMTBIT_S16_LE,
+		},
+		.ops = &mt8173_afe_adda_ops,
 	},
 };
 
@@ -650,6 +806,10 @@ static const struct snd_soc_dapm_route mt8173_afe_pcm_routes[] = {
 	{"I06", NULL, "DL1"},
 	{"I2S Playback", NULL, "O03"},
 	{"I2S Playback", NULL, "O04"},
+	{"ADDA Playback", NULL, "O03"},
+	{"ADDA Playback", NULL, "O04"},
+	{"I03", NULL, "ADDA Capture"},
+	{"I04", NULL, "ADDA Capture"},
 	{"VUL", NULL, "O09"},
 	{"VUL", NULL, "O10"},
 	{"I03", NULL, "I2S Capture"},
@@ -904,12 +1064,33 @@ static const struct mtk_base_irq_data irq_data[MT8173_AFE_IRQ_NUM] = {
 	},
 };
 
+/*
+ * Mixer controls (the interconnect) are written whenever userspace likes, also while the AFE is
+ * runtime suspended: its registers can't be accessed then (MT6795: the bus hangs, the watchdog
+ * resets the SoC). Cache the interconnect registers and keep the regmap cache-only while
+ * suspended; everything else is volatile and only touched while the AFE runs.
+ */
+static bool mt8173_afe_volatile_reg(struct device *dev, unsigned int reg)
+{
+	switch (reg) {
+	case AFE_CONN1:
+	case AFE_CONN2:
+	case AFE_CONN3:
+	case AFE_CONN7:
+	case AFE_CONN8:
+		return false;
+	default:
+		return true;
+	}
+}
+
 static const struct regmap_config mt8173_afe_regmap_config = {
 	.reg_bits = 32,
 	.reg_stride = 4,
 	.val_bits = 32,
 	.max_register = AFE_ADDA2_TOP_CON0,
-	.cache_type = REGCACHE_NONE,
+	.volatile_reg = mt8173_afe_volatile_reg,
+	.cache_type = REGCACHE_FLAT,
 };
 
 static irqreturn_t mt8173_afe_irq_handler(int irq, void *dev_id)
@@ -921,6 +1102,12 @@ static irqreturn_t mt8173_afe_irq_handler(int irq, void *dev_id)
 	ret = regmap_read(afe->regmap, AFE_IRQ_STATUS, &reg_value);
 	if (ret) {
 		dev_err(afe->dev, "%s irq status err\n", __func__);
+		reg_value = AFE_IRQ_STATUS_BITS;
+		goto err_irq;
+	}
+
+	/* raised without a status bit (seen on MT6795): clear them all, as MediaTek's driver does */
+	if (!(reg_value & AFE_IRQ_STATUS_BITS)) {
 		reg_value = AFE_IRQ_STATUS_BITS;
 		goto err_irq;
 	}
@@ -955,6 +1142,9 @@ static int mt8173_afe_runtime_suspend(struct device *dev)
 
 	/* disable AFE */
 	regmap_update_bits(afe->regmap, AFE_DAC_CON0, 0x1, 0);
+
+	regcache_cache_only(afe->regmap, true);
+	regcache_mark_dirty(afe->regmap);
 
 	/* disable AFE clk */
 	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0,
@@ -1001,6 +1191,9 @@ static int mt8173_afe_runtime_resume(struct device *dev)
 	ret = clk_prepare_enable(afe_priv->clocks[MT8173_CLK_I2S2_M]);
 	if (ret)
 		goto err_i2s2_m;
+
+	regcache_cache_only(afe->regmap, false);
+	regcache_sync(afe->regmap);
 
 	/* enable AFE clk */
 	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, AUD_TCON0_PDN_AFE, 0);
@@ -1090,6 +1283,8 @@ static int mt8173_afe_pcm_dev_probe(struct platform_device *pdev)
 					    &mt8173_afe_regmap_config);
 	if (IS_ERR(afe->regmap))
 		return PTR_ERR(afe->regmap);
+	/* suspended until the first runtime resume */
+	regcache_cache_only(afe->regmap, true);
 
 	/* initial audio related clock */
 	ret = mt8173_afe_init_audio_clk(afe);
@@ -1183,6 +1378,7 @@ static void mt8173_afe_pcm_dev_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id mt8173_afe_pcm_dt_match[] = {
+	{ .compatible = "mediatek,mt6795-afe-pcm", },
 	{ .compatible = "mediatek,mt8173-afe-pcm", },
 	{ }
 };

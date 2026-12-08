@@ -55,6 +55,15 @@ config DRM_PANEL_AUO_A030JTN01
 	  Say Y here to enable support for the AUO A030JTN01 320x480 3.0" panel
 	  as found in the YLM RS-97 handheld gaming console.
 
+config DRM_PANEL_XIAOMI_HERMES_NT35596
+	tristate "Tianma NT35596 panel of the Xiaomi Redmi Note 2"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here to support the Tianma NT35596 1080x1920 video mode MIPI DSI panel of the
+	  Xiaomi Redmi Note 2 (hermes).
+
 config DRM_PANEL_BOE_BF060Y8M_AJ0
 	tristate "Boe BF060Y8M-AJ0 panel"
 	depends on OF
