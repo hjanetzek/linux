@@ -182,6 +182,14 @@
 		};
 	};
 
+	i2c4_pins: i2c4-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO1__FUNC_SDA4>,
+				 <PINMUX_GPIO2__FUNC_SCL4>;
+			input-enable;
+		};
+	};
+
 	i2c2_pins: i2c2-pins {
 		pins-bus {
 			pinmux = <PINMUX_GPIO43__FUNC_SDA2>,
@@ -542,6 +550,18 @@
 			regulator-boot-on;
 			enable-gpios = <&pio 133 GPIO_ACTIVE_HIGH>;
 		};
+	};
+};
+
+&i2c4 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c4_pins>;
+	status = "okay";
+
+	/* the fuel gauge (downstream: battery_fual/cw2015_battery.c); its own profile from the boot */
+	fuel-gauge@62 {
+		compatible = "cellwise,cw2015";
+		reg = <0x62>;
 	};
 };
 
