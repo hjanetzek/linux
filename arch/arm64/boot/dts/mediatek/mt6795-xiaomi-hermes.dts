@@ -132,6 +132,23 @@
 };
 
 &pio {
+	i2c0_pins: i2c0-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO45__FUNC_SDA0>,
+				 <PINMUX_GPIO46__FUNC_SCL0>;
+			input-enable;
+		};
+	};
+
+	panel_pins: panel-pins {
+		pins-gpio {
+			pinmux = <PINMUX_GPIO106__FUNC_GPIO106>,
+				 <PINMUX_GPIO133__FUNC_GPIO133>,
+				 <PINMUX_GPIO134__FUNC_GPIO134>,
+				 <PINMUX_GPIO135__FUNC_GPIO135>;
+		};
+	};
+
 	i2c2_pins: i2c2-pins {
 		pins-bus {
 			pinmux = <PINMUX_GPIO43__FUNC_SDA2>,
@@ -410,6 +427,77 @@
 			trip = <&cpu_alert>;
 			cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 					 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+/* the panel: Tianma NT35596 (LK: lcm=1-nt35596_fhd_tianma_phantom), downstream's sequences */
+&dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "xiaomi,hermes-nt35596-tianma";
+		reg = <0>;
+		vddio-supply = <&vreg_emmc_vccq>;	/* MT6331 VIO18, on from the bootloader */
+		vsp-supply = <&lcd_bias_pos>;
+		vsn-supply = <&lcd_bias_neg>;
+		reset-gpios = <&pio 106 GPIO_ACTIVE_LOW>;
+		/* the KTD3116 LED driver's enable (ExpressWire held high: full scale, dimmed by DCS) */
+		backlight-gpios = <&pio 135 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_pins>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi0_out>;
+			};
+		};
+	};
+
+	port {
+		dsi0_out: endpoint {
+			remote-endpoint = <&panel_in>;
+		};
+	};
+};
+
+/* in the MT8173-style main path (ovl0 ... dsi0, pwm0): the crtc needs every component */
+&pwm0 {
+	status = "okay";
+};
+
+&mipi_tx0 {
+	status = "okay";
+};
+
+&i2c0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pins>;
+	status = "okay";
+
+	/* the panel's +/-5.5 V bias (downstream: ENP GPIO134, ENN GPIO133, 12 ms each) */
+	regulator@3e {
+		compatible = "ti,tps65132";
+		reg = <0x3e>;
+
+		lcd_bias_pos: outp {
+			regulator-name = "lcd_bias_pos";
+			regulator-min-microvolt = <5500000>;
+			regulator-max-microvolt = <5500000>;
+			regulator-enable-ramp-delay = <12000>;
+			regulator-boot-on;
+			enable-gpios = <&pio 134 GPIO_ACTIVE_HIGH>;
+		};
+
+		lcd_bias_neg: outn {
+			regulator-name = "lcd_bias_neg";
+			regulator-min-microvolt = <5500000>;
+			regulator-max-microvolt = <5500000>;
+			regulator-enable-ramp-delay = <12000>;
+			regulator-boot-on;
+			enable-gpios = <&pio 133 GPIO_ACTIVE_HIGH>;
 		};
 	};
 };
