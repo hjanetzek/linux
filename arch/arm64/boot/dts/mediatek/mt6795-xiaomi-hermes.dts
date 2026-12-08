@@ -395,9 +395,9 @@
 				wakeup-source;
 			};
 
-			/* the "home" key input: Volume Down on MediaTek phones usually (to check) */
+			/* the "home" key input: the Volume Up key (checked); Volume Down is on the SoC's keypad */
 			home {
-				linux,keycodes = <KEY_VOLUMEDOWN>;
+				linux,keycodes = <KEY_VOLUMEUP>;
 			};
 		};
 	};
