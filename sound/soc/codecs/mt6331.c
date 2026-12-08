@@ -35,6 +35,7 @@
 #define MT6331_AUDBUF_CFG0		0x0664
 #define MT6331_AUDBUF_CFG1		0x0666
 #define MT6331_AUDBUF_CFG2		0x0668
+#define MT6331_AUDBUF_CFG4		0x066c
 #define MT6331_AUDBUF_CFG5		0x066e
 #define MT6331_AUDBUF_CFG6		0x0670
 #define MT6331_AUDBUF_CFG7		0x0672
@@ -42,12 +43,22 @@
 #define MT6331_AUDCLKGEN_CFG0		0x0678
 #define MT6331_AUDNVREGGLB_CFG0		0x0680
 #define MT6331_AUDLDO_NVREG_CFG0	0x06aa
+#define MT6331_AUDLDO_NVREG_CFG1	0x06ac
+#define MT6331_AUDLDO_NVREG_CFG2	0x06ae
+#define MT6331_AUDPREAMP_CFG0		0x0686
+#define MT6331_AUDPREAMP_CFG1		0x0688
+#define MT6331_AUDADC_CFG0		0x068c
+#define MT6331_AUDMICBIAS_CFG0		0x069c
+#define MT6331_AUDMICBIAS_CFG1		0x069e
+#define MT6331_AUDPREAMPGAIN_CFG0	0x06a2
 
 /* digital (the codec side of the ADDA link) */
 #define MT6331_AFE_UL_DL_CON0		0x2000
 #define MT6331_AFE_DL_SRC2_CON0_H	0x2002
 #define MT6331_AFE_DL_SRC2_CON0_L	0x2004
 #define MT6331_AFE_DL_SDM_CON1		0x2008
+#define MT6331_AFE_UL_SRC0_CON0_H	0x200a
+#define MT6331_AFE_UL_SRC0_CON0_L	0x200c
 #define MT6331_PMIC_AFE_TOP_CON0	0x2012
 #define MT6331_AFE_AUDIO_TOP_CON0	0x2014
 #define MT6331_AFUNC_AUD_CON0		0x201c
@@ -56,12 +67,19 @@
 #define MT6331_AFE_DL_DC_COMP_CFG1	0x2034
 #define MT6331_AFE_DL_DC_COMP_CFG2	0x2036
 #define MT6331_AFE_PMIC_NEWIF_CFG0	0x2038
+#define MT6331_AFE_PMIC_NEWIF_CFG2	0x203c
+#define MT6331_AFE_ADDA2_UL_SRC_CON0_H	0x2044
+#define MT6331_AFE_ADDA2_UL_SRC_CON0_L	0x2046
+#define MT6331_AFE_ADDA2_UL_SRC_CON1_L	0x204a
+#define MT6331_AFE_MIC_ARRAY_CFG	0x2056
 #define MT6331_AFE_CLASSH_CFG(n)	(0x208a + 2 * (n))
 
 struct mt6331_priv {
 	struct device *dev;
 	struct regmap *regmap;
 	unsigned int dl_rate;
+	unsigned int ul_rate;
+	int common_users;	/* DL and UL: clocks, regulators, the digital interface */
 	bool hp_on;
 	bool lo_on;
 	/* gain indices (0: +8 dB ... 18: -10 dB), left and right */
@@ -148,6 +166,33 @@ static void mt6331_dc_compensation(struct mt6331_priv *priv, bool enable)
 	regmap_update_bits(priv->regmap, MT6331_AFE_DL_DC_COMP_CFG2, 0x1, enable);
 }
 
+/* shared by the downlink and the uplink (under the DAPM mutex) */
+static void mt6331_common_get(struct mt6331_priv *priv)
+{
+	struct regmap *map = priv->regmap;
+
+	if (priv->common_users++)
+		return;
+	regmap_update_bits(map, MT6331_TOP_CLKSQ, 0x1, 0x1);
+	regmap_write(map, MT6331_TOP_CKPDN_CON0_CLR, 0x3000);
+	regmap_write(map, MT6331_AUDNVREGGLB_CFG0, 0x0000);
+	regmap_write(map, MT6331_PMIC_AFE_TOP_CON0, 0x0000);	/* not the sine generator */
+	regmap_write(map, MT6331_AFE_UL_DL_CON0, 0x0001);
+}
+
+static void mt6331_common_put(struct mt6331_priv *priv)
+{
+	struct regmap *map = priv->regmap;
+
+	if (--priv->common_users)
+		return;
+	regmap_write(map, MT6331_AFE_UL_DL_CON0, 0x0000);
+	udelay(250);
+	regmap_update_bits(map, MT6331_TOP_CLKSQ, 0x1, 0x0);
+	regmap_write(map, MT6331_TOP_CKPDN_CON0_SET, 0x3000);
+	regmap_write(map, MT6331_AUDNVREGGLB_CFG0, 0x0001);
+}
+
 /* TurnOnDacPower / TurnOffDacPower: clocks, regulators and the digital downlink */
 static int mt6331_dl_power_event(struct snd_soc_dapm_widget *w,
 				 struct snd_kcontrol *kcontrol, int event)
@@ -159,32 +204,92 @@ static int mt6331_dl_power_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
-		regmap_update_bits(map, MT6331_TOP_CLKSQ, 0x1, 0x1);
-		regmap_write(map, MT6331_TOP_CKPDN_CON0_CLR, 0x3000);
-		regmap_write(map, MT6331_AUDNVREGGLB_CFG0, 0x0000);
-		regmap_write(map, MT6331_AFE_AUDIO_TOP_CON0, 0x003a);
+		mt6331_common_get(priv);
+		regmap_update_bits(map, MT6331_AFE_AUDIO_TOP_CON0, 0x0040, 0);	/* DL power */
 		regmap_write(map, MT6331_AFUNC_AUD_CON2, 0x0006);
 		regmap_write(map, MT6331_AFUNC_AUD_CON0, 0xc3a1);	/* SDM FIFO clock */
 		regmap_write(map, MT6331_AFUNC_AUD_CON2, 0x0003);	/* SDM on */
 		regmap_write(map, MT6331_AFUNC_AUD_CON2, 0x000b);	/* SDM FIFO on */
 		regmap_write(map, MT6331_AFE_DL_SDM_CON1, 0x001e);
-		regmap_write(map, MT6331_AFE_UL_DL_CON0, 0x0001);
 		regmap_write(map, MT6331_AFE_PMIC_NEWIF_CFG0, fs << 12 | 0x330);
 		regmap_write(map, MT6331_AFE_DL_SRC2_CON0_H, fs << 12 | 0x330);
 		regmap_write(map, MT6331_AFE_DL_SRC2_CON0_L, 0x1801);	/* unmute, DL on */
-		regmap_write(map, MT6331_PMIC_AFE_TOP_CON0, 0x0000);	/* not the sine generator */
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		regmap_write(map, MT6331_AFE_DL_SRC2_CON0_L, 0x0000);
-		regmap_write(map, MT6331_AFE_UL_DL_CON0, 0x0000);
 		udelay(250);
 		regmap_update_bits(map, MT6331_AFE_AUDIO_TOP_CON0, 0x0040, 0x0040);
 		regmap_write(map, MT6331_AFE_CLASSH_CFG(1), 0x0024);
 		regmap_write(map, MT6331_AFE_CLASSH_CFG(0), 0xd518);	/* class H off */
 		regmap_write(map, MT6331_AUDLDO_NVREG_CFG0, 0x0000);
-		regmap_update_bits(map, MT6331_TOP_CLKSQ, 0x1, 0x0);
-		regmap_write(map, MT6331_TOP_CKPDN_CON0_SET, 0x3000);
-		regmap_write(map, MT6331_AUDNVREGGLB_CFG0, 0x0001);
+		mt6331_common_put(priv);
+		break;
+	}
+	return 0;
+}
+
+static unsigned int mt6331_ul_rate_index(unsigned int rate)
+{
+	switch (rate) {
+	case 8000:
+		return 0;
+	case 16000:
+		return 1;
+	case 32000:
+		return 2;
+	default:
+		return 3;	/* 48 kHz */
+	}
+}
+
+/*
+ * TurnOnADcPowerACC for ADC1 and ADC2 (both microphones, ACC mode, normal power): the final
+ * register values of a recording under MediaTek's kernel, in its order.
+ */
+static int mt6331_ul_power_event(struct snd_soc_dapm_widget *w,
+				 struct snd_kcontrol *kcontrol, int event)
+{
+	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
+	struct mt6331_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+	struct regmap *map = priv->regmap;
+	unsigned int fs = mt6331_ul_rate_index(priv->ul_rate);
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		regmap_update_bits(map, MT6331_AUDBUF_CFG4, 0x1, 0x0);	/* AVDD32_AUD normal */
+		mt6331_common_get(priv);
+		regmap_update_bits(map, MT6331_TOP_CLKSQ, 0x2, 0x2);	/* CLKSQ aux */
+		regmap_write(map, MT6331_AUDADC_CFG0, 0x0400);		/* ADC clock */
+		regmap_write(map, MT6331_AUDMICBIAS_CFG0, 0x0685);	/* bias 0/1, 1.9 V */
+		regmap_write(map, MT6331_AUDMICBIAS_CFG1, 0x0205);
+		regmap_write(map, MT6331_AUDLDO_NVREG_CFG1, 0x0007);	/* LCLDO18_ENC */
+		regmap_write(map, MT6331_AUDLDO_NVREG_CFG2, 0x2277);	/* LCLDO19 ADC CH0-2 */
+		regmap_write(map, MT6331_AUDPREAMPGAIN_CFG0, 0x3333);
+		regmap_write(map, MT6331_AFE_ADDA2_UL_SRC_CON1_L, 0x0000);
+		regmap_update_bits(map, MT6331_AFE_AUDIO_TOP_CON0, 0x003a, 0);	/* UL power */
+		regmap_write(map, MT6331_AFE_MIC_ARRAY_CFG, 0x44e4);
+		regmap_write(map, MT6331_AFE_PMIC_NEWIF_CFG2, 0x302f | fs << 10);
+		regmap_update_bits(map, MT6331_AFE_UL_SRC0_CON0_H, 0x1f, fs << 3 | fs << 1);
+		regmap_update_bits(map, MT6331_AFE_ADDA2_UL_SRC_CON0_H, 0x1f, fs << 3 | fs << 1);
+		regmap_write(map, MT6331_AFE_ADDA2_UL_SRC_CON0_L, 0x0041);
+		regmap_write(map, MT6331_AFE_UL_SRC0_CON0_L, 0x0041);	/* uplink on */
+		regmap_write(map, MT6331_AUDPREAMP_CFG0, 0x0051);	/* PGA CH0/1 from ADC1 in */
+		regmap_write(map, MT6331_AUDPREAMP_CFG1, 0x0055);	/* ADC CH0/1 from PGA */
+		break;
+	case SND_SOC_DAPM_POST_PMD:
+		regmap_write(map, MT6331_AFE_UL_SRC0_CON0_L, 0x0000);
+		regmap_write(map, MT6331_AFE_ADDA2_UL_SRC_CON0_L, 0x0000);
+		regmap_write(map, MT6331_AUDPREAMP_CFG0, 0x0000);
+		regmap_write(map, MT6331_AUDPREAMP_CFG1, 0x0000);
+		regmap_write(map, MT6331_AUDADC_CFG0, 0x0000);
+		regmap_update_bits(map, MT6331_AFE_AUDIO_TOP_CON0, 0x003a, 0x003a);
+		regmap_write(map, MT6331_AFE_ADDA2_UL_SRC_CON1_L, 0xa000);
+		regmap_write(map, MT6331_AUDMICBIAS_CFG0, 0x2640);	/* as idle */
+		regmap_write(map, MT6331_AUDMICBIAS_CFG1, 0x2060);
+		regmap_write(map, MT6331_AUDLDO_NVREG_CFG1, 0x0002);
+		regmap_write(map, MT6331_AUDLDO_NVREG_CFG2, 0x2222);
+		regmap_update_bits(map, MT6331_TOP_CLKSQ, 0x2, 0x0);
+		mt6331_common_put(priv);
 		break;
 	}
 	return 0;
@@ -370,12 +475,24 @@ static const struct snd_soc_dapm_widget mt6331_dapm_widgets[] = {
 	SND_SOC_DAPM_OUT_DRV_E("HP Driver", SND_SOC_NOPM, 0, 0, NULL, 0, mt6331_hp_event,
 			       SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
 
+	SND_SOC_DAPM_INPUT("MIC1"),
+	SND_SOC_DAPM_INPUT("MIC2"),
+	SND_SOC_DAPM_SUPPLY("UL Power", SND_SOC_NOPM, 0, 0, mt6331_ul_power_event,
+			    SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_ADC("ADC", NULL, SND_SOC_NOPM, 0, 0),
+	SND_SOC_DAPM_AIF_OUT("AIF1 TX", "AIF1 Capture", 0, SND_SOC_NOPM, 0, 0),
+
 	SND_SOC_DAPM_OUTPUT("LINEOUT"),
 	SND_SOC_DAPM_OUTPUT("HPL"),
 	SND_SOC_DAPM_OUTPUT("HPR"),
 };
 
 static const struct snd_soc_dapm_route mt6331_dapm_routes[] = {
+	{ "ADC", NULL, "MIC1" },
+	{ "ADC", NULL, "MIC2" },
+	{ "ADC", NULL, "UL Power" },
+	{ "AIF1 TX", NULL, "ADC" },
+
 	{ "DAC", NULL, "AIF1 RX" },
 	{ "DAC", NULL, "DL Power" },
 
@@ -397,6 +514,8 @@ static int mt6331_codec_hw_params(struct snd_pcm_substream *substream,
 
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
 		priv->dl_rate = params_rate(params);
+	else
+		priv->ul_rate = params_rate(params);
 	return 0;
 }
 
@@ -412,6 +531,14 @@ static struct snd_soc_dai_driver mt6331_dai_driver[] = {
 			.channels_min = 1,
 			.channels_max = 2,
 			.rates = SNDRV_PCM_RATE_8000_48000,
+			.formats = SNDRV_PCM_FMTBIT_S16_LE,
+		},
+		.capture = {
+			.stream_name = "AIF1 Capture",
+			.channels_min = 1,
+			.channels_max = 2,
+			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
+				 SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_48000,
 			.formats = SNDRV_PCM_FMTBIT_S16_LE,
 		},
 		.ops = &mt6331_codec_dai_ops,
@@ -441,6 +568,7 @@ static int mt6331_platform_driver_probe(struct platform_device *pdev)
 	priv->dev = &pdev->dev;
 	priv->regmap = mt6397->regmap;
 	priv->dl_rate = 48000;
+	priv->ul_rate = 48000;
 	priv->lo_gain[0] = priv->lo_gain[1] = MT6331_GAIN_0DB;
 	priv->hp_gain[0] = priv->hp_gain[1] = MT6331_GAIN_0DB;
 	if (IS_ERR_OR_NULL(priv->regmap))

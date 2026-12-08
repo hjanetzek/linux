@@ -71,7 +71,6 @@ static struct snd_soc_dai_link mt6795_mt6331_dais[] = {
 	{
 		.name = "Codec",
 		.no_pcm = 1,
-		.playback_only = 1,
 		SND_SOC_DAILINK_REG(adda),
 	},
 };
