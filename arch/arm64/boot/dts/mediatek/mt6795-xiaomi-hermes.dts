@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Xiaomi Redmi Note 2 (hermes), MediaTek MT6795T (Helio X10)
+ *
+ * First bring-up stage: boot to a console on LK's boot framebuffer (simple-framebuffer),
+ * eMMC. The PMICs (MT6331/MT6332) are left out on purpose for now: without the board's
+ * regulator constraints Linux would switch off "unused" supplies that the bootloader left on.
+ * The eMMC's supplies are described as fixed regulators (on from the bootloader).
+ *
+ * Values from the running downstream kernel (3.10, LK's device tree, /proc/iomem):
+ * - memory 0x40000000..0xbda00000; 0xb8000000 + 82 MiB is the modem's (ccci_md1, no-map)
+ * - LK's framebuffer (chosen/atag,videolfb) at 0xbda00000, 1080x1920, 32 bpp, line length
+ *   4352 bytes (1088 pixels), bytes R G B A (a boot shim's red, 00 00 ff ff, showed blue; the
+ *   downstream kernel's mtkfb uses B G R A)
+ */
+
+/dts-v1/;
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/phy/phy.h>
+#include "mt6795.dtsi"
+
+/ {
+	model = "Xiaomi Redmi Note 2";
+	compatible = "xiaomi,hermes", "mediatek,mt6795";
+	chassis-type = "handset";
+
+	aliases {
+		mmc0 = &mmc0;
+		serial0 = &uart0;
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "serial0:921600n8";
+
+		/* LK's boot framebuffer, left running by the bootloader */
+		framebuffer0: framebuffer@bda00000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0xbda00000 0 (4352 * 1920)>;
+			width = <1080>;
+			height = <1920>;
+			stride = <4352>;
+			format = "a8b8g8r8";
+		};
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x7da00000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* as the Xperia M5's: ARM Trusted Firmware (BL31), kept as a precaution */
+		bl31_secmon_reserved: secmon@43000000 {
+			reg = <0 0x43000000 0 0x30000>;
+			no-map;
+		};
+
+		/* the modem's memory (downstream: reserve-memory-ccci_md1, a gap in System RAM) */
+		modem@b8000000 {
+			reg = <0 0xb8000000 0 0x5200000>;
+			no-map;
+		};
+
+		/*
+		 * The kernel log in RAM (no UART, no USB yet): survives a watchdog reset, and the
+		 * downstream kernel (linux-xiaomi-hermes r5: /memreserve/ for it) reads it through
+		 * /dev/mem. The top MiB of RAM below LK's framebuffer; not in the modem's reservation,
+		 * which the EMI MPU protects (reading it from downstream reset the phone).
+		 */
+		ramoops@bd901000 {
+			compatible = "ramoops";
+			reg = <0 0xbd901000 0 0xef000>;
+			record-size = <0x20000>;
+			console-size = <0x80000>;
+			ftrace-size = <0>;
+			pmsg-size = <0>;
+		};
+
+		/*
+		 * earlycon=ramcon,0xbd900000: the log from before pstore. Not at the top below the
+		 * framebuffer: LK's fastboot mode overwrites the top pages (0xbd9f0000 on)
+		 */
+		ramcon@bd900000 {
+			reg = <0 0xbd900000 0 0x1000>;
+			no-map;
+		};
+	};
+
+	/* the eMMC's supplies, left on by the bootloader (MT6331 VEMC33 and VIO18) */
+	vreg_emmc_vcc: regulator-emmc-vcc {
+		compatible = "regulator-fixed";
+		regulator-name = "emmc_vcc";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vreg_emmc_vccq: regulator-emmc-vccq {
+		compatible = "regulator-fixed";
+		regulator-name = "emmc_vccq";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&mmc0 {
+	/* eMMC; conservative for the first boot: no HS200/HS400 tuning values for this board yet */
+	bus-width = <8>;
+	cap-mmc-highspeed;
+	max-frequency = <52000000>;
+	non-removable;
+	/* mtk-sd needs a state_uhs (its probe fails without): the same pins, no HS200/HS400 yet */
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc0_pins_default>;
+	pinctrl-1 = <&mmc0_pins_default>;
+	vmmc-supply = <&vreg_emmc_vcc>;
+	vqmmc-supply = <&vreg_emmc_vccq>;
+	status = "okay";
+};
+
+&pio {
+	pmic_int_pins: pmic-int-pins {
+		pins-int {
+			pinmux = <PINMUX_GPIO21__FUNC_GPIO21>;
+			input-enable;
+			/* in pinctrl-paris: direction input (+ Schmitt), as mtk-eint sets it too, but
+			 * only after gpiochip_lock_as_irq() checked the direction */
+			input-schmitt-enable;
+			bias-disable;
+		};
+	};
+
+	/* the eMMC pins (MSDC0, GPIO 154-165 in mode 1 on the running downstream kernel) */
+	mmc0_pins_default: emmc-sdr-pins {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO154__FUNC_MSDC0_DAT0>,
+				 <PINMUX_GPIO155__FUNC_MSDC0_DAT1>,
+				 <PINMUX_GPIO156__FUNC_MSDC0_DAT2>,
+				 <PINMUX_GPIO157__FUNC_MSDC0_DAT3>,
+				 <PINMUX_GPIO158__FUNC_MSDC0_DAT4>,
+				 <PINMUX_GPIO159__FUNC_MSDC0_DAT5>,
+				 <PINMUX_GPIO160__FUNC_MSDC0_DAT6>,
+				 <PINMUX_GPIO161__FUNC_MSDC0_DAT7>,
+				 <PINMUX_GPIO162__FUNC_MSDC0_CMD>;
+			input-enable;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins-clk {
+			pinmux = <PINMUX_GPIO163__FUNC_MSDC0_CLK>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins-rst {
+			pinmux = <PINMUX_GPIO165__FUNC_MSDC0_RSTB>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+};
+
+&{/timer} {
+	/*
+	 * LK/ATF don't program CNTFRQ_EL0 (the downstream device tree gives the frequency too):
+	 * without it the kernel had no timer and died before its console
+	 */
+	clock-frequency = <13000000>;
+};
+
+/*
+ * USB: the SSUSB as on the MT8173 (downstream's MU3D/xHCI device tree: ssusb_base 0x11270000,
+ * ssusb_sif 0x11280000, ssusb_sif2 0x11290000, interrupts SPI 122 device, SPI 123 xHCI), with
+ * the T-PHY at 0x11290000. Not in mt6795.dtsi yet; device mode only for now (no VBUS/ID
+ * detection without the PMIC), for USB networking.
+ */
+&{/soc} {
+	ssusb: usb@11271000 {
+		compatible = "mediatek,mt8173-mtu3", "mediatek,mtu3";
+		reg = <0 0x11271000 0 0x3000>,
+		      <0 0x11280700 0 0x0100>;
+		reg-names = "mac", "ippc";
+		interrupts = <GIC_SPI 122 IRQ_TYPE_LEVEL_LOW>;
+		/*
+		 * Both ports, as downstream runs it (its U3 MAC is out of reset even for a high-speed
+		 * link; with the U3 port disabled the host saw nothing). The PHY supplies as downstream
+		 * (mtk-phy-asic.c): MT6332 VUSB33 3.3 V, MT6331 VUSB10 1.0 V
+		 */
+		phys = <&u2port0 PHY_TYPE_USB2>, <&u3port0 PHY_TYPE_USB3>;
+		vusb33-supply = <&mt6332_vusb33_reg>;
+		/* + the PERI gates (downstream enables MT_CG_PERI_USB0 "USB30"): without, "clks of sts1 are not stable" */
+		clocks = <&topckgen CLK_TOP_USB30_SEL>, <&clk26m>,
+			 <&pericfg CLK_PERI_USB0>, <&pericfg CLK_PERI_USB1>;
+		clock-names = "sys_ck", "ref_ck", "mcu_ck", "dma_ck";
+		dr_mode = "peripheral";
+		/* one FIFO slot per endpoint, as downstream: 2 broke multi-packet transfers */
+		mediatek,single-fifo-slot;
+		maximum-speed = "high-speed";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+
+	u3phy: t-phy@11290000 {
+		compatible = "mediatek,mt6795-u3phy", "mediatek,mt8173-u3phy";
+		reg = <0 0x11290000 0 0x800>;
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/*
+		 * MT6795 splits the PHYs over two SIF windows (downstream mu3d_hal_hw.h,
+		 * mtk-phy-asic.h): the second reg is the infra one, with the U2 digital part
+		 * (DCR, DTM: forced pull-downs and VBUS valid live there) and the U3 PHYD
+		 */
+		u2port0: usb-phy@11290800 {
+			reg = <0 0x11290800 0 0x100>, <0 0x11280800 0 0x100>;
+			/* no VBUS detection at the PHY: the PMIC detects the charger */
+			mediatek,force-vbus;
+			clocks = <&apmixedsys CLK_APMIXED_REF2USB_TX>;
+			clock-names = "ref";
+			#phy-cells = <1>;
+		};
+
+		u3port0: usb-phy@11290900 {
+			reg = <0 0x11290900 0 0x700>, <0 0x11280900 0 0x100>;
+			clocks = <&clk26m>;
+			clock-names = "ref";
+			#phy-cells = <1>;
+		};
+	};
+};
+
+/*
+ * The PMICs (MT6331 + MT6332 through the PMIC wrapper): for now only what this board needs from
+ * them, the USB PHY supplies and the keys. Regulators without a node here have no constraints,
+ * so Linux leaves them as the bootloader set them (no switching, no voltage changes): the full
+ * set of the Xperia M5 (mt6331.dtsi) has board-specific ranges not checked against this phone.
+ */
+&pwrap {
+	pmic: pmic {
+		compatible = "mediatek,mt6331";
+		/*
+		 * Downstream (power/mt6795/pmic.c): the MT6331's interrupt on EINT 21 (GPIO 21), the
+		 * MT6332's on EINT 22; level high. (The Xperia M5 uses SPI 160: no key events here.)
+		 */
+		interrupts-extended = <&pio 21 IRQ_TYPE_LEVEL_HIGH>;
+		/* the bootloader leaves GPIO 21 as an output: the EINT can't lock it then */
+		pinctrl-names = "default";
+		pinctrl-0 = <&pmic_int_pins>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+
+		mt6331regulator: regulators {
+			compatible = "mediatek,mt6331-regulator";
+
+			/* the U3 PHY's 1.0 V (downstream: MT6331_POWER_LDO_VUSB10, VOL_1000) */
+			mt6331_vusb10_reg: ldo-vusb10 {
+				regulator-name = "vusb10";
+				regulator-min-microvolt = <1000000>;
+				regulator-max-microvolt = <1000000>;
+				regulator-always-on;
+			};
+		};
+
+		mt6332regulator: regulators-mt6332 {
+			compatible = "mediatek,mt6332-regulator";
+
+			/* the USB PHY's 3.3 V (downstream: MT6332_POWER_LDO_VUSB33, VOL_3300) */
+			mt6332_vusb33_reg: ldo-vusb33 {
+				regulator-name = "vusb33";
+				regulator-always-on;
+			};
+		};
+
+		mt6331rtc: rtc {
+			compatible = "mediatek,mt6331-rtc";
+		};
+
+		mt6331keys: keys {
+			compatible = "mediatek,mt6331-keys";
+
+			power {
+				linux,keycodes = <KEY_POWER>;
+				wakeup-source;
+			};
+
+			/* the "home" key input: Volume Down on MediaTek phones usually (to check) */
+			home {
+				linux,keycodes = <KEY_VOLUMEDOWN>;
+			};
+		};
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&watchdog {
+	/*
+	 * Started by the preloader/LK: the driver keeps it fed (WATCHDOG_HANDLE_BOOT_ENABLED).
+	 * Without its interrupt: with one, mtk_wdt uses pretimeout (dual) mode, and on this
+	 * board the bark (SPI 128) is a secure FIQ: the old ATF hands it to a kernel handler only
+	 * the downstream kernel registers, i.e. it jumped to address 0 (oopses 10 s after any
+	 * longer stretch with interrupts off, and no reset after a panic)
+	 */
+	/delete-property/ interrupts;
+	status = "okay";
+};
