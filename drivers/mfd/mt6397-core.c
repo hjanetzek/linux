@@ -109,6 +109,11 @@ static const struct resource mt6357_keys_resources[] = {
 	DEFINE_RES_IRQ_NAMED(MT6357_IRQ_HOMEKEY_R, "homekey_r"),
 };
 
+/* the RTC's BBPU and WRTGR, inside the RTC's range (as the MT6323's PWRC) */
+static const struct resource mt6331_pwrc_resources[] = {
+	DEFINE_RES_MEM(MT6331_RTC_BASE, 0x3e),
+};
+
 static const struct resource mt6332_charger_resources[] = {
 	DEFINE_RES_IRQ_NAMED(MT6331_IRQ_STATUS_CHRDET, "chrdet"),
 };
@@ -199,6 +204,10 @@ static const struct mfd_cell mt6331_mt6332_devs[] = {
 		.num_resources = ARRAY_SIZE(mt6331_rtc_resources),
 		.resources = mt6331_rtc_resources,
 		.of_compatible = "mediatek,mt6331-rtc",
+	}, {
+		.name = "mt6331-pwrc",
+		.num_resources = ARRAY_SIZE(mt6331_pwrc_resources),
+		.resources = mt6331_pwrc_resources,
 	}, {
 		.name = "mt6331-regulator",
 		.of_compatible = "mediatek,mt6331-regulator"
