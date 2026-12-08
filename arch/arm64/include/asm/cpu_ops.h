@@ -56,5 +56,6 @@ static inline void __init init_bootcpu_ops(void)
 
 /* see arch/arm64/kernel/psci.c */
 extern int (*psci_cpu_boot_post)(unsigned int cpu);
+extern int (*psci_cpu_kill_post)(unsigned int cpu);
 
 #endif /* ifndef __ASM_CPU_OPS_H */
