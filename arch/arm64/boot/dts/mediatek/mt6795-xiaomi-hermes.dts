@@ -17,6 +17,7 @@
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/thermal/thermal.h>
 #include <dt-bindings/phy/phy.h>
 #include "mt6795.dtsi"
 
@@ -276,6 +277,15 @@
 		mt6332regulator: regulators-mt6332 {
 			compatible = "mediatek,mt6332-regulator";
 
+			/* the CPUs' supply (both clusters, one DVFS domain; downstream "VPROC_CA7") */
+			mt6332_vdvfs2_reg: buck-vdvfs2 {
+				regulator-name = "vdvfs2";
+				regulator-min-microvolt = <900000>;
+				regulator-max-microvolt = <1150000>;
+				regulator-ramp-delay = <12500>;
+				regulator-always-on;
+			};
+
 			/* the USB PHY's 3.3 V (downstream: MT6332_POWER_LDO_VUSB33, VOL_3300) */
 			mt6332_vusb33_reg: ldo-vusb33 {
 				regulator-name = "vusb33";
@@ -299,6 +309,64 @@
 			home {
 				linux,keycodes = <KEY_VOLUMEDOWN>;
 			};
+		};
+	};
+};
+
+/*
+ * CPU DVFS: both clusters share ARMCA15PLL ("armca53pll") and VDVFS2, one domain as in the
+ * downstream kernel ("TLP" mode, its table for this phone: 2158 MHz 1.13125 V, 1885 1.0625,
+ * 1664 1.00625, 1482 0.9625, 1326 0.91875, 1183/806/403 0.9). First stage: only the
+ * frequencies that need at most the 1.0 V the bootloader sets, all at 1.0 V. While the PLL
+ * changes both cluster muxes run from MAINPLL ("cpu-shared"); FHCTL hopping timed out here.
+ */
+/ {
+	cpu_opp_table: opp-table-cpu {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-403000000 {
+			opp-hz = /bits/ 64 <403000000>;
+			opp-microvolt = <1000000>;
+		};
+
+		opp-806000000 {
+			opp-hz = /bits/ 64 <806000000>;
+			opp-microvolt = <1000000>;
+		};
+
+		opp-1183000000 {
+			opp-hz = /bits/ 64 <1183000000>;
+			opp-microvolt = <1000000>;
+		};
+
+		opp-1326000000 {
+			opp-hz = /bits/ 64 <1326000000>;
+			opp-microvolt = <1000000>;
+		};
+
+		opp-1482000000 {
+			opp-hz = /bits/ 64 <1482000000>;
+			opp-microvolt = <1000000>;
+		};
+	};
+};
+
+&cpu0 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu1 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu2 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu3 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu4 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu5 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu6 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu7 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+
+&cpu_thermal {
+	cooling-maps {
+		map0 {
+			trip = <&cpu_alert>;
+			cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+					 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 		};
 	};
 };
