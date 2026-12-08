@@ -316,8 +316,9 @@
 /*
  * CPU DVFS: both clusters share ARMCA15PLL ("armca53pll") and VDVFS2, one domain as in the
  * downstream kernel ("TLP" mode, its table for this phone: 2158 MHz 1.13125 V, 1885 1.0625,
- * 1664 1.00625, 1482 0.9625, 1326 0.91875, 1183/806/403 0.9). First stage: only the
- * frequencies that need at most the 1.0 V the bootloader sets, all at 1.0 V. While the PLL
+ * 1664 1.00625, 1482 0.9625, 1326 0.91875, 1183/806/403 0.9), used as is up to 1885 MHz:
+ * the SRAM rail (VSRAM_DVFS2) stays at the bootloader's 1.1 V, and 2158 MHz' 1.13125 V
+ * above it hung the boot (no SRAM tracking yet). While the PLL
  * changes both cluster muxes run from MAINPLL ("cpu-shared"); FHCTL hopping timed out here.
  */
 / {
@@ -327,28 +328,42 @@
 
 		opp-403000000 {
 			opp-hz = /bits/ 64 <403000000>;
-			opp-microvolt = <1000000>;
+			opp-microvolt = <900000>;
 		};
 
 		opp-806000000 {
 			opp-hz = /bits/ 64 <806000000>;
-			opp-microvolt = <1000000>;
+			opp-microvolt = <900000>;
 		};
 
 		opp-1183000000 {
 			opp-hz = /bits/ 64 <1183000000>;
-			opp-microvolt = <1000000>;
+			opp-microvolt = <900000>;
 		};
 
 		opp-1326000000 {
 			opp-hz = /bits/ 64 <1326000000>;
-			opp-microvolt = <1000000>;
+			opp-microvolt = <918750>;
 		};
 
 		opp-1482000000 {
 			opp-hz = /bits/ 64 <1482000000>;
-			opp-microvolt = <1000000>;
+			opp-microvolt = <962500>;
 		};
+
+		opp-1664000000 {
+			opp-hz = /bits/ 64 <1664000000>;
+			opp-microvolt = <1006250>;
+		};
+
+		opp-1885000000 {
+			opp-hz = /bits/ 64 <1885000000>;
+			opp-microvolt = <1062500>;
+		};
+
+
+
+
 	};
 };
 
