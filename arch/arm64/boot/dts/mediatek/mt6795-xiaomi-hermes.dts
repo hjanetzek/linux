@@ -519,6 +519,19 @@
 	status = "okay";
 };
 
+/*
+ * Volume Down: the SoC's keypad, the key between KPCOL0 and ground (all rows of column 0 read
+ * pressed: only row 0 gets a code). 3x3 and 32 ms as MediaTek's kernel leaves the keypad
+ * (KP_SEL 0x1c70, KP_DEBOUNCE 0x400).
+ */
+&keyboard {
+	keypad,num-rows = <3>;
+	keypad,num-columns = <3>;
+	linux,keymap = <MATRIX_KEY(0, 0, KEY_VOLUMEDOWN)>;
+	debounce-delay-ms = <32>;
+	status = "okay";
+};
+
 &mipi_tx0 {
 	status = "okay";
 };
