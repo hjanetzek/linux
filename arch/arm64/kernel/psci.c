@@ -42,6 +42,8 @@ static int __init cpu_psci_cpu_prepare(unsigned int cpu)
  * domain through the SPM after the call) register this, from an early initcall.
  */
 int (*psci_cpu_boot_post)(unsigned int cpu);
+/* ... and powering it down after CPU_OFF (the core waits in WFI for that), see cpu_kill */
+int (*psci_cpu_kill_post)(unsigned int cpu);
 
 static int cpu_psci_cpu_boot(unsigned int cpu)
 {
@@ -106,12 +108,14 @@ static int cpu_psci_cpu_kill(unsigned int cpu)
 		if (err == PSCI_0_2_AFFINITY_LEVEL_OFF) {
 			pr_info("CPU%d killed (polled %d ms)\n", cpu,
 				jiffies_to_msecs(jiffies - start));
-			return 0;
+			return psci_cpu_kill_post ? psci_cpu_kill_post(cpu) : 0;
 		}
 
 		usleep_range(100, 1000);
 	} while (time_before(jiffies, end));
 
+	if (psci_cpu_kill_post)
+		return psci_cpu_kill_post(cpu);
 	pr_warn("CPU%d may not have shut down cleanly (AFFINITY_INFO reports %d)\n",
 			cpu, err);
 	return -ETIMEDOUT;
