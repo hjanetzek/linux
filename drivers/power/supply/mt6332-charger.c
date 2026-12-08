@@ -9,7 +9,8 @@
  * - kicks the watchdog (as MediaTek's kernel does every 10 s),
  * - reads the charger detection (the MT6331's CHRDET through its test mux, as MediaTek's
  *   kernel does; a change counts after two equal readings: it can read wrong once while
- *   plugging in),
+ *   plugging in), and 0.5 s after each CHRDET interrupt: a cable moved within seconds is a
+ *   new plug in (a new charger type),
  * - stops charging (PWM off) on a charger or battery over-voltage or a hot battery, and marks
  *   the supply unhealthy until the charger is unplugged,
  * - reports online/status/current/voltage as a power_supply (the fuel gauge's supplier).
@@ -30,6 +31,7 @@
 #include <linux/mutex.h>
 #include <linux/bitfield.h>
 #include <linux/delay.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -101,6 +103,7 @@ struct mt6332_charger {
 	bool online;
 	bool detected;		/* the last reading: online changes after two equal ones */
 	bool fault;		/* charging stopped on a fault, until unplugged */
+	bool replug;		/* a CHRDET interrupt since the last poll */
 	unsigned int sta5;
 };
 
@@ -261,9 +264,19 @@ static void mt6332_charger_poll(struct work_struct *work)
 	regmap_update_bits(map, MT6332_CHRWDT_CON0, MT6332_RG_CHRWDT_EN, MT6332_RG_CHRWDT_EN);
 	regmap_update_bits(map, MT6332_CHRWDT_CON0, MT6332_RG_CHRWDT_WR, MT6332_RG_CHRWDT_WR);
 
-	/* debounced: a plug in or out can read wrong once (seen right after plugging in) */
+	/*
+	 * debounced: a plug in or out can read wrong once (seen right after plugging in); after
+	 * a CHRDET interrupt the reading counts at once, and a charger seen again is a new one
+	 */
 	online = mt6332_charger_detect(chg);
-	if (online != chg->detected) {
+	if (chg->replug) {
+		chg->replug = false;
+		chg->detected = online;
+		if (online && chg->online) {
+			dev_info(chg->dev, "charger replugged\n");
+			mt6332_charger_plugged(chg);
+		}
+	} else if (online != chg->detected) {
 		chg->detected = online;
 		online = chg->online;
 	}
@@ -316,6 +329,18 @@ static void mt6332_charger_poll(struct work_struct *work)
 		power_supply_changed(chg->psy);
 
 	schedule_delayed_work(&chg->work, msecs_to_jiffies(MT6332_POLL_MS));
+}
+
+static irqreturn_t mt6332_charger_chrdet_irq(int irq, void *data)
+{
+	struct mt6332_charger *chg = data;
+
+	mutex_lock(&chg->lock);
+	chg->replug = true;
+	mutex_unlock(&chg->lock);
+	mod_delayed_work(system_wq, &chg->work, msecs_to_jiffies(500));
+
+	return IRQ_HANDLED;
 }
 
 static int mt6332_charger_get_property(struct power_supply *psy,
@@ -423,7 +448,7 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 	struct mt6332_charger *chg;
 	unsigned int ich = 0, cv = 0, cid = 0;
 	struct device_node *np;
-	int ret;
+	int irq, ret;
 
 	chg = devm_kzalloc(&pdev->dev, sizeof(*chg), GFP_KERNEL);
 	if (!chg)
@@ -474,6 +499,16 @@ static int mt6332_charger_probe(struct platform_device *pdev)
 	ret = devm_delayed_work_autocancel(&pdev->dev, &chg->work, mt6332_charger_poll);
 	if (ret)
 		return ret;
+
+	/* plug changes at once (else the 5 s poll alone) */
+	irq = platform_get_irq_byname_optional(pdev, "chrdet");
+	if (irq > 0) {
+		ret = devm_request_threaded_irq(&pdev->dev, irq, NULL, mt6332_charger_chrdet_irq,
+						IRQF_ONESHOT, "mt6332-charger", chg);
+		if (ret)
+			dev_warn(&pdev->dev, "no CHRDET interrupt: %d\n", ret);
+	}
+
 	schedule_delayed_work(&chg->work, 0);
 
 	return 0;
