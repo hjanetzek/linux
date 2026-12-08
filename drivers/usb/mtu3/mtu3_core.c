@@ -181,8 +181,12 @@ static void mtu3_intr_status_clear(struct mtu3 *mtu)
 	mtu3_writel(mbase, U3D_EPISR, ~0x0);
 	/* Clear U2 USB common interrupts status */
 	mtu3_writel(mbase, U3D_COMMON_USB_INTR, ~0x0);
-	/* Clear U3 LTSSM interrupts status */
-	mtu3_writel(mbase, U3D_LTSSM_INTR, ~0x0);
+	/*
+	 * Clear U3 LTSSM interrupts status: only with the U3 port in use, its MAC isn't clocked
+	 * otherwise (mediatek,u3p-dis-msk on MT6795: the write hung the bus)
+	 */
+	if (mtu->u3_capable)
+		mtu3_writel(mbase, U3D_LTSSM_INTR, ~0x0);
 	/* Clear speed change interrupt status */
 	mtu3_writel(mbase, U3D_DEV_LINK_INTR, ~0x0);
 	/* Clear QMU interrupt status */
@@ -238,13 +242,15 @@ static void mtu3_set_speed(struct mtu3 *mtu, enum usb_device_speed speed)
 
 	switch (speed) {
 	case USB_SPEED_FULL:
-		/* disable U3 SS function */
-		mtu3_clrbits(mbase, U3D_USB3_CONFIG, USB3_EN);
+		/* disable U3 SS function (only with the U3 port in use: its MAC isn't clocked otherwise) */
+		if (mtu->u3_capable)
+			mtu3_clrbits(mbase, U3D_USB3_CONFIG, USB3_EN);
 		/* disable HS function */
 		mtu3_clrbits(mbase, U3D_POWER_MANAGEMENT, HS_ENABLE);
 		break;
 	case USB_SPEED_HIGH:
-		mtu3_clrbits(mbase, U3D_USB3_CONFIG, USB3_EN);
+		if (mtu->u3_capable)
+			mtu3_clrbits(mbase, U3D_USB3_CONFIG, USB3_EN);
 		/* HS/FS detected by HW */
 		mtu3_setbits(mbase, U3D_POWER_MANAGEMENT, HS_ENABLE);
 		break;
