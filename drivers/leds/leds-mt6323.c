@@ -38,11 +38,15 @@
  */
 #define RG_ISINK_CK_SEL_MASK(i)	(BIT(10) << (i))
 
-#define ISINK_CON(r, i)		(r + 0x8 * (i))
+/* the channel's register: MT6323 ISINKx_CON in steps of 8 bytes, MT6331 of 10 */
+#define ISINK_CON(regs, n, i)	((regs)->isink_con[n] + \
+				 ((regs)->isink_con_stride ?: 0x8) * (i))
 
-/* ISINK_CON0: Register to setup the duty cycle of the blink. */
-#define ISINK_DIM_DUTY_MASK	(0x1f << 8)
-#define ISINK_DIM_DUTY(i)	(((i) << 8) & ISINK_DIM_DUTY_MASK)
+/*
+ * The duty cycle of the blink: MT6323 ISINK_CON0 [12:8], MT6331 ISINK_CON2 [7:3]
+ * (regs->isink_duty_con and regs->isink_duty_shift).
+ */
+#define ISINK_DIM_DUTY_MAX	0x1f
 
 /* ISINK_CON1: Register to setup the period of the blink. */
 #define ISINK_DIM_FSEL_MASK	(0xffff)
@@ -90,6 +94,9 @@ struct mt6323_led {
  * @isink_max_regs:	Number of ISINK[0..x] registers
  * @isink_en_ctrl:	Offset to ISINK_EN_CTRL register
  * @iwled_en_ctrl:	Offset to IWLED_EN_CTRL register
+ * @isink_con_stride:	Distance of the ISINKx_CON blocks (0: 8 bytes)
+ * @isink_duty_con:	The ISINKx_CON register with the blink duty cycle
+ * @isink_duty_shift:	The duty cycle's field in it (5 bits)
  */
 struct mt6323_regs {
 	const u16 *top_ckpdn;
@@ -101,6 +108,9 @@ struct mt6323_regs {
 	u8 isink_max_regs;
 	u16 isink_en_ctrl;
 	u16 iwled_en_ctrl;
+	u8 isink_con_stride;
+	u8 isink_duty_con;
+	u8 isink_duty_shift;
 };
 
 /**
@@ -170,7 +180,7 @@ static int mt6323_led_hw_brightness(struct led_classdev *cdev,
 		     ISINK_SFSTR0_TC(2) |
 		     ISINK_SFSTR0_EN;
 
-	ret = regmap_update_bits(regmap, ISINK_CON(regs->isink_con[2], led->id),
+	ret = regmap_update_bits(regmap, ISINK_CON(regs, 2, led->id),
 				 con2_mask, con2_val);
 	return ret;
 }
@@ -224,7 +234,7 @@ mt6323_get_led_hw_brightness(struct led_classdev *cdev)
 	if (!(status & ISINK_CH_EN(led->id)))
 		return 0;
 
-	ret = regmap_read(regmap, ISINK_CON(regs->isink_con[2], led->id), &status);
+	ret = regmap_read(regmap, ISINK_CON(regs, 2, led->id), &status);
 	if (ret < 0)
 		return ret;
 
@@ -271,13 +281,13 @@ static int mt6323_led_hw_on(struct led_classdev *cdev,
 	if (ret < 0)
 		return ret;
 
-	ret = regmap_update_bits(regmap, ISINK_CON(regs->isink_con[0], led->id),
-				 ISINK_DIM_DUTY_MASK,
-				 ISINK_DIM_DUTY(31));
+	ret = regmap_update_bits(regmap, ISINK_CON(regs, regs->isink_duty_con, led->id),
+				 ISINK_DIM_DUTY_MAX << regs->isink_duty_shift,
+				 ISINK_DIM_DUTY_MAX << regs->isink_duty_shift);
 	if (ret < 0)
 		return ret;
 
-	ret = regmap_update_bits(regmap, ISINK_CON(regs->isink_con[1], led->id),
+	ret = regmap_update_bits(regmap, ISINK_CON(regs, 1, led->id),
 				 ISINK_DIM_FSEL_MASK,
 				 ISINK_DIM_FSEL(1000));
 	if (ret < 0)
@@ -341,13 +351,13 @@ static int mt6323_led_set_blink(struct led_classdev *cdev,
 		led->current_brightness = cdev->max_brightness;
 	}
 
-	ret = regmap_update_bits(regmap, ISINK_CON(regs->isink_con[0], led->id),
-				 ISINK_DIM_DUTY_MASK,
-				 ISINK_DIM_DUTY(duty_hw - 1));
+	ret = regmap_update_bits(regmap, ISINK_CON(regs, regs->isink_duty_con, led->id),
+				 ISINK_DIM_DUTY_MAX << regs->isink_duty_shift,
+				 ((duty_hw - 1) & ISINK_DIM_DUTY_MAX) << regs->isink_duty_shift);
 	if (ret < 0)
 		goto out;
 
-	ret = regmap_update_bits(regmap, ISINK_CON(regs->isink_con[1], led->id),
+	ret = regmap_update_bits(regmap, ISINK_CON(regs, 1, led->id),
 				 ISINK_DIM_FSEL_MASK,
 				 ISINK_DIM_FSEL(period - 1));
 out:
@@ -650,6 +660,8 @@ static const struct mt6323_regs mt6323_registers = {
 	.num_isink_con = 3,
 	.isink_max_regs = 4, /* ISINK[0..3] */
 	.isink_en_ctrl = 0x356,
+	.isink_duty_con = 0,
+	.isink_duty_shift = 8,
 };
 
 static const struct mt6323_regs mt6331_registers = {
@@ -661,6 +673,10 @@ static const struct mt6323_regs mt6331_registers = {
 	.num_isink_con = 5,
 	.isink_max_regs = 4, /* ISINK[0..3] */
 	.isink_en_ctrl = 0x43a,
+	/* MediaTek's MT6795 upmu_hw.h: ISINK0_CON0 0x40c, ISINK1_CON0 0x416, ... */
+	.isink_con_stride = 0xa,
+	.isink_duty_con = 2,
+	.isink_duty_shift = 3,
 };
 
 static const struct mt6323_regs mt6332_registers = {
