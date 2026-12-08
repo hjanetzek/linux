@@ -732,7 +732,7 @@
 		afe: audio-controller@11220000 {
 			compatible = "mediatek,mt6795-afe-pcm", "mediatek,mt8173-afe-pcm";
 			reg = <0 0x11220000 0 0x1000>;
-			interrupts = <GIC_SPI 142 IRQ_TYPE_LEVEL_LOW>;
+			interrupts = <GIC_SPI 142 IRQ_TYPE_EDGE_FALLING>;
 			power-domains = <&spm MT6795_POWER_DOMAIN_AUDIO>;
 			clocks = <&infracfg CLK_INFRA_AUDIO>,
 				 <&topckgen CLK_TOP_AUDIO_SEL>,

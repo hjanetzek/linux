@@ -1085,6 +1085,12 @@ static irqreturn_t mt8173_afe_irq_handler(int irq, void *dev_id)
 		goto err_irq;
 	}
 
+	/* raised without a status bit (seen on MT6795): clear them all, as MediaTek's driver does */
+	if (!(reg_value & AFE_IRQ_STATUS_BITS)) {
+		reg_value = AFE_IRQ_STATUS_BITS;
+		goto err_irq;
+	}
+
 	for (i = 0; i < MT8173_AFE_MEMIF_NUM; i++) {
 		struct mtk_base_afe_memif *memif = &afe->memif[i];
 		struct mtk_base_afe_irq *irq_p;
