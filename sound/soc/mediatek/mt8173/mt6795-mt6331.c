@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * MT6795 machine driver: the AFE (MT8173 type) with the MT6331 PMIC codec on its ADDA link,
- * and an optional speaker amplifier on the codec's line-out (Xiaomi Redmi Note 2: AW8736-type,
- * pulse-count mode via a GPIO).
+ * an optional speaker amplifier on the codec's line-out (Xiaomi Redmi Note 2: AW8736-type,
+ * pulse-count mode via a GPIO) and an optional headphone jack switch on a GPIO (hp-det-gpios:
+ * the "Headphones Jack" control and input event; userspace (UCM) switches the outputs).
  */
 
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <sound/jack.h>
 #include <sound/soc.h>
 
 static const struct snd_soc_dapm_widget mt6795_mt6331_widgets[] = {
@@ -75,6 +77,30 @@ static struct snd_soc_dai_link mt6795_mt6331_dais[] = {
 	},
 };
 
+static struct snd_soc_jack mt6795_mt6331_hp_jack;
+static struct snd_soc_jack_gpio mt6795_mt6331_hp_gpio = {
+	.name = "hp-det",		/* hp-det-gpios */
+	.report = SND_JACK_HEADPHONE,
+	.debounce_time = 150,
+};
+
+static int mt6795_mt6331_late_probe(struct snd_soc_card *card)
+{
+	int ret;
+
+	if (!of_property_present(card->dev->of_node, "hp-det-gpios"))
+		return 0;
+
+	ret = snd_soc_card_jack_new(card, "Headphones Jack", SND_JACK_HEADPHONE,
+				    &mt6795_mt6331_hp_jack);
+	if (ret)
+		return ret;
+
+	mt6795_mt6331_hp_gpio.gpiod_dev = card->dev;
+	return snd_soc_jack_add_gpiods(card->dev, &mt6795_mt6331_hp_jack, 1,
+				       &mt6795_mt6331_hp_gpio);
+}
+
 static struct snd_soc_aux_dev mt6795_mt6331_amp;
 static struct snd_soc_codec_conf mt6795_mt6331_amp_conf = {
 	.name_prefix = "Speaker Amp",
@@ -91,6 +117,7 @@ static struct snd_soc_card mt6795_mt6331_card = {
 	.num_dapm_widgets = ARRAY_SIZE(mt6795_mt6331_widgets),
 	.dapm_routes = mt6795_mt6331_routes,
 	.num_dapm_routes = ARRAY_SIZE(mt6795_mt6331_routes),
+	.late_probe = mt6795_mt6331_late_probe,
 };
 
 static int mt6795_mt6331_dev_probe(struct platform_device *pdev)
