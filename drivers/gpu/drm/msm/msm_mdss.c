@@ -10,6 +10,7 @@
 #include <linux/interconnect.h>
 #include <linux/irq.h>
 #include <linux/irqchip.h>
+#include <linux/of.h>
 #include <linux/irqdesc.h>
 #include <linux/irqchip/chained_irq.h>
 #include <linux/of_platform.h>
@@ -428,6 +429,42 @@ static struct msm_mdss *msm_mdss_init(struct platform_device *pdev, bool is_mdp5
 		msm_mdss->vbif = devm_platform_ioremap_resource_byname(pdev, "vbif_phys");
 		if (IS_ERR(msm_mdss->vbif))
 			msm_mdss->vbif = NULL;
+	}
+
+	/*
+	 * MSM8226: the bootloader's splash screen is still scanned out (RGB0 from its physical
+	 * framebuffer). Once the MDP's IOMMU is attached (when the MDP probes, before
+	 * mdp5_kms_init()), those fetches fault, and the faults leave the MDP and the DSI
+	 * command DMA unusable until the next power collapse. Stop the timing engine of INTF1
+	 * now and wait for the frame to end, as downstream's splash handoff does (border fill,
+	 * then the IOMMU attach).
+	 */
+	if (is_mdp5 && of_machine_is_compatible("qcom,msm8226")) {
+		struct device_node *mdp = of_get_compatible_child(pdev->dev.of_node, "qcom,mdp5");
+		bool iommu = mdp && of_property_present(mdp, "iommus");
+		void __iomem *intf1 = iommu ? ioremap(0xfd921300, 4) : NULL;
+
+		of_node_put(mdp);
+		if (intf1) {
+			if (readl(intf1)) {
+				void __iomem *ctl = ioremap(0xfd900600, 0x200);
+
+				writel(0, intf1);
+				msleep(40);
+				/* unstage the splash pipe from both CTLs' mixers too (border fill) */
+				if (ctl) {
+					writel(0, ctl + 0x000);
+					writel(0, ctl + 0x004);
+					writel(0x3ffff, ctl + 0x018);
+					writel(0, ctl + 0x100);
+					writel(0, ctl + 0x104);
+					writel(0x3ffff, ctl + 0x118);
+					iounmap(ctl);
+				}
+				dev_info(&pdev->dev, "splash scanout stopped for the IOMMU\n");
+			}
+			iounmap(intf1);
+		}
 	}
 
 	ret = msm_mdss_parse_data_bus_icc_path(&pdev->dev, msm_mdss);

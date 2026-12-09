@@ -1246,6 +1246,35 @@
 				      "dsi0pllbyte";
 		};
 
+		/*
+		 * The MDP's IOMMU (an SMMU v1; global registers at 0xfd928000 owned by TrustZone,
+		 * secure id 1), context bank 0 for the MDP (stream 0). Downstream: mdp_iommu in
+		 * msm-iommu-v1.dtsi. The secure context bank 1 (content protection) is left out.
+		 */
+		mdp_iommu: iommu@fd930000 {
+			compatible = "qcom,msm8226-iommu", "qcom,msm-iommu-v1";
+			ranges = <0 0xfd930000 0x2000>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			#iommu-cells = <1>;
+
+			clocks = <&mmcc MDSS_AHB_CLK>,
+				 <&mmcc MDSS_AXI_CLK>;
+			clock-names = "iface",
+				      "bus";
+			power-domains = <&mmcc MDSS_GDSC>;
+
+			qcom,iommu-secure-id = <1>;
+
+			status = "disabled";
+
+			iommu-ctx@0 {
+				compatible = "qcom,msm-iommu-v1-ns";
+				reg = <0x0 0x1000>;
+				interrupts = <GIC_SPI 47 IRQ_TYPE_LEVEL_HIGH>;
+			};
+		};
+
 		mdss: display-subsystem@fd900000 {
 			compatible = "qcom,mdss";
 			reg = <0xfd900000 0x100>, <0xfd924000 0x1000>;
@@ -1275,6 +1304,8 @@
 				compatible = "qcom,msm8226-mdp5", "qcom,mdp5";
 				reg = <0xfd900100 0x22000>;
 				reg-names = "mdp_phys";
+
+				iommus = <&mdp_iommu 0>;
 
 				interrupt-parent = <&mdss>;
 				interrupts = <0>;

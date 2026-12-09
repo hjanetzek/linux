@@ -51,6 +51,7 @@ struct qcom_iommu_dev {
 	void __iomem		*local_base;
 	u32			 sec_id;
 	u8			 max_asid;
+	bool			 v7s;	/* short-descriptor page tables (MSM8226/MSM8974 SMMU v1) */
 	struct qcom_iommu_ctx	*ctxs[];   /* indexed by asid */
 };
 
@@ -70,6 +71,7 @@ struct qcom_iommu_domain {
 	struct iommu_domain	 domain;
 	struct qcom_iommu_dev	*iommu;
 	struct iommu_fwspec	*fwspec;
+	struct io_pgtable_cfg	 pgtbl_cfg;	/* to program the contexts again after a power collapse */
 };
 
 static struct qcom_iommu_domain *to_qcom_iommu_domain(struct iommu_domain *dom)
@@ -151,6 +153,19 @@ static void qcom_iommu_tlb_inv_range_nosync(unsigned long iova, size_t size,
 	struct iommu_fwspec *fwspec = qcom_domain->fwspec;
 	unsigned i, reg;
 
+	/*
+	 * The SMMU v1 of MSM8226 has no TLBIVAL (ignored: stale TLB entries after an unmap), and
+	 * its TLB syncs after TLBIVA time out: invalidate the whole context, as downstream does.
+	 */
+	if (qcom_domain->iommu->v7s) {
+		for (i = 0; i < fwspec->num_ids; i++) {
+			struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, fwspec->ids[i]);
+
+			iommu_writel(ctx, ARM_SMMU_CB_S1_TLBIASID, ctx->asid);
+		}
+		return;
+	}
+
 	reg = leaf ? ARM_SMMU_CB_S1_TLBIVAL : ARM_SMMU_CB_S1_TLBIVA;
 
 	for (i = 0; i < fwspec->num_ids; i++) {
@@ -213,6 +228,68 @@ static irqreturn_t qcom_iommu_fault(int irq, void *dev)
 	return IRQ_HANDLED;
 }
 
+static void qcom_iommu_ctx_program(struct qcom_iommu_ctx *ctx, bool v7s,
+				   const struct io_pgtable_cfg *cfg)
+{
+	u32 reg;
+
+	/* Disable context bank before programming */
+	iommu_writel(ctx, ARM_SMMU_CB_SCTLR, 0);
+
+	/* Clear context bank fault address fault status registers */
+	iommu_writel(ctx, ARM_SMMU_CB_FAR, 0);
+	iommu_writel(ctx, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
+
+	if (v7s) {
+		/* AArch32 short descriptor: TTBCR.EAE = 0, the ASID in CONTEXTIDR, PRRR/NMRR */
+		iommu_writel(ctx, ARM_SMMU_CB_TCR, cfg->arm_v7s_cfg.tcr);
+		iommu_writel(ctx, ARM_SMMU_CB_CONTEXTIDR, ctx->asid);
+		iommu_writel(ctx, ARM_SMMU_CB_TTBR0, cfg->arm_v7s_cfg.ttbr);
+		iommu_writel(ctx, ARM_SMMU_CB_TTBR1, 0);
+		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR0, cfg->arm_v7s_cfg.prrr);
+		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR1, cfg->arm_v7s_cfg.nmrr);
+	} else {
+		/* TTBRs */
+		iommu_writeq(ctx, ARM_SMMU_CB_TTBR0,
+				cfg->arm_lpae_s1_cfg.ttbr |
+				FIELD_PREP(ARM_SMMU_TTBRn_ASID, ctx->asid));
+		iommu_writeq(ctx, ARM_SMMU_CB_TTBR1, 0);
+
+		/* TCR */
+		iommu_writel(ctx, ARM_SMMU_CB_TCR2,
+				arm_smmu_lpae_tcr2(cfg));
+		iommu_writel(ctx, ARM_SMMU_CB_TCR,
+			     arm_smmu_lpae_tcr(cfg) | ARM_SMMU_TCR_EAE);
+
+		/* MAIRs (stage-1 only) */
+		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR0,
+				cfg->arm_lpae_s1_cfg.mair);
+		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR1,
+				cfg->arm_lpae_s1_cfg.mair >> 32);
+	}
+
+	/* SCTLR */
+	if (v7s)
+		/*
+		 * As downstream's msm_iommu-v1: no access flag (AP[0] is a permission bit; with
+		 * AFE every access gave an access flag fault) and faulting transactions
+		 * terminated, not stalled (a stall wedged the MDP and the DSI command DMA).
+		 */
+		reg = ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFRE |
+		      ARM_SMMU_SCTLR_TRE | ARM_SMMU_SCTLR_M |
+		      ARM_SMMU_SCTLR_S1_ASIDPNE;
+	else
+		reg = ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFRE |
+		      ARM_SMMU_SCTLR_AFE | ARM_SMMU_SCTLR_TRE |
+		      ARM_SMMU_SCTLR_M | ARM_SMMU_SCTLR_S1_ASIDPNE |
+		      ARM_SMMU_SCTLR_CFCFG;
+
+	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
+		reg |= ARM_SMMU_SCTLR_E;
+
+	iommu_writel(ctx, ARM_SMMU_CB_SCTLR, reg);
+}
+
 static int qcom_iommu_init_domain(struct iommu_domain *domain,
 				  struct qcom_iommu_dev *qcom_iommu,
 				  struct device *dev)
@@ -222,7 +299,6 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 	struct io_pgtable_ops *pgtbl_ops;
 	struct io_pgtable_cfg pgtbl_cfg;
 	int i, ret = 0;
-	u32 reg;
 
 	mutex_lock(&qcom_domain->init_mutex);
 	if (qcom_domain->iommu)
@@ -231,7 +307,7 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 	pgtbl_cfg = (struct io_pgtable_cfg) {
 		.pgsize_bitmap	= domain->pgsize_bitmap,
 		.ias		= 32,
-		.oas		= 40,
+		.oas		= qcom_iommu->v7s ? 32 : 40,
 		.tlb		= &qcom_flush_ops,
 		.iommu_dev	= qcom_iommu->dev,
 	};
@@ -239,7 +315,8 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 	qcom_domain->iommu = qcom_iommu;
 	qcom_domain->fwspec = fwspec;
 
-	pgtbl_ops = alloc_io_pgtable_ops(ARM_32_LPAE_S1, &pgtbl_cfg, qcom_domain);
+	pgtbl_ops = alloc_io_pgtable_ops(qcom_iommu->v7s ? ARM_V7S : ARM_32_LPAE_S1,
+					 &pgtbl_cfg, qcom_domain);
 	if (!pgtbl_ops) {
 		dev_err(qcom_iommu->dev, "failed to allocate pagetable ops\n");
 		ret = -ENOMEM;
@@ -267,44 +344,12 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 			continue;
 		}
 
-		/* Disable context bank before programming */
-		iommu_writel(ctx, ARM_SMMU_CB_SCTLR, 0);
-
-		/* Clear context bank fault address fault status registers */
-		iommu_writel(ctx, ARM_SMMU_CB_FAR, 0);
-		iommu_writel(ctx, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
-
-		/* TTBRs */
-		iommu_writeq(ctx, ARM_SMMU_CB_TTBR0,
-				pgtbl_cfg.arm_lpae_s1_cfg.ttbr |
-				FIELD_PREP(ARM_SMMU_TTBRn_ASID, ctx->asid));
-		iommu_writeq(ctx, ARM_SMMU_CB_TTBR1, 0);
-
-		/* TCR */
-		iommu_writel(ctx, ARM_SMMU_CB_TCR2,
-				arm_smmu_lpae_tcr2(&pgtbl_cfg));
-		iommu_writel(ctx, ARM_SMMU_CB_TCR,
-			     arm_smmu_lpae_tcr(&pgtbl_cfg) | ARM_SMMU_TCR_EAE);
-
-		/* MAIRs (stage-1 only) */
-		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR0,
-				pgtbl_cfg.arm_lpae_s1_cfg.mair);
-		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR1,
-				pgtbl_cfg.arm_lpae_s1_cfg.mair >> 32);
-
-		/* SCTLR */
-		reg = ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFRE |
-		      ARM_SMMU_SCTLR_AFE | ARM_SMMU_SCTLR_TRE |
-		      ARM_SMMU_SCTLR_M | ARM_SMMU_SCTLR_S1_ASIDPNE |
-		      ARM_SMMU_SCTLR_CFCFG;
-
-		if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
-			reg |= ARM_SMMU_SCTLR_E;
-
-		iommu_writel(ctx, ARM_SMMU_CB_SCTLR, reg);
+		qcom_iommu_ctx_program(ctx, qcom_iommu->v7s, &pgtbl_cfg);
 
 		ctx->domain = domain;
 	}
+
+	qcom_domain->pgtbl_cfg = pgtbl_cfg;
 
 	/* Publish page table ops for map/unmap */
 	qcom_domain->pgtbl_ops = pgtbl_ops;
@@ -794,6 +839,8 @@ static int qcom_iommu_device_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	qcom_iommu->max_asid = max_asid;
 	qcom_iommu->dev = dev;
+	/* the SMMU v1 of MSM8226 (as downstream's msm_iommu-v1 uses it) takes short descriptors */
+	qcom_iommu->v7s = of_device_is_compatible(dev->of_node, "qcom,msm8226-iommu");
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (res) {
@@ -899,8 +946,26 @@ static int __maybe_unused qcom_iommu_resume(struct device *dev)
 	if (ret < 0)
 		return ret;
 
-	if (dev->pm_domain)
-		return qcom_scm_restore_sec_cfg(qcom_iommu->sec_id, 0);
+	if (dev->pm_domain) {
+		unsigned int i;
+
+		ret = qcom_scm_restore_sec_cfg(qcom_iommu->sec_id, 0);
+		if (ret)
+			return ret;
+
+		/*
+		 * The context banks lose their programming with the power domain (MSM8226's MDP
+		 * IOMMU is in the MDSS GDSC): program those in use again.
+		 */
+		for (i = 0; i <= qcom_iommu->max_asid; i++) {
+			struct qcom_iommu_ctx *ctx = qcom_iommu->ctxs[i];
+
+			if (!ctx || !ctx->domain || ctx->secured_ctx)
+				continue;
+			qcom_iommu_ctx_program(ctx, qcom_iommu->v7s,
+					       &to_qcom_iommu_domain(ctx->domain)->pgtbl_cfg);
+		}
+	}
 
 	return ret;
 }

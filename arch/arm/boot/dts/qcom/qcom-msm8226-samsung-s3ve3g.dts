@@ -406,7 +406,17 @@
 	status = "okay";
 };
 
+/*
+ * msm (since 6.17) needs an IOMMU for the display (no phys contiguous scanout without one) and
+ * for the GPU (the VRAM carveout is gone): the MDP's is enabled here. The GPU's (kgsl_iommu,
+ * 0xfdb10000, no TrustZone secure id) has no driver, and msm doesn't bind with a GPU it can't
+ * set up: the GPU stays off.
+ */
 &gpu {
+	status = "disabled";
+};
+
+&mdp_iommu {
 	status = "okay";
 };
 
