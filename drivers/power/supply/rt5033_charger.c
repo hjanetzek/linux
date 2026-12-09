@@ -571,6 +571,23 @@ static int rt5033_charger_dt_init(struct rt5033_charger *charger)
 	return 0;
 }
 
+/*
+ * The input current limit (AICR) for the source the extcon device reports: the USB
+ * specification's 500 mA from a standard port, 1 A from a charging downstream port (1.5 A
+ * allowed, a hub's shared supply may not have it), and 1.5 A from a dedicated charger (as the
+ * Galaxy S5 mini's vendor kernel). The probe sets 2 A, which a computer's port must not see.
+ */
+static int rt5033_charger_set_aicr(struct rt5033_charger *charger, unsigned int mode)
+{
+	int ret;
+
+	ret = regmap_update_bits(charger->regmap, RT5033_REG_CHG_CTRL1,
+				 RT5033_CHGCTRL1_IAICR_MASK, mode);
+	if (ret)
+		dev_err(charger->dev, "Failed to set the input current limit\n");
+	return ret;
+}
+
 static void rt5033_charger_extcon_work(struct work_struct *work)
 {
 	struct rt5033_charger *charger =
@@ -596,6 +613,7 @@ static void rt5033_charger_extcon_work(struct work_struct *work)
 
 	switch (connector) {
 	case EXTCON_CHG_USB_SDP:
+		rt5033_charger_set_aicr(charger, RT5033_AICR_500_MODE);
 		ret = rt5033_charger_set_mivr(charger);
 		if (ret) {
 			dev_err(charger->dev, "failed to set USB mode\n");
@@ -604,8 +622,18 @@ static void rt5033_charger_extcon_work(struct work_struct *work)
 		dev_info(charger->dev, "USB mode. connector type: %d\n",
 			 connector);
 		break;
-	case EXTCON_CHG_USB_DCP:
 	case EXTCON_CHG_USB_CDP:
+		rt5033_charger_set_aicr(charger, RT5033_AICR_1000_MODE);
+		ret = rt5033_charger_set_charging(charger);
+		if (ret) {
+			dev_err(charger->dev, "failed to set charging\n");
+			break;
+		}
+		dev_info(charger->dev, "charging from a USB charging port (1 A)\n");
+		break;
+	case EXTCON_CHG_USB_DCP:
+		rt5033_charger_set_aicr(charger, RT5033_AICR_1500_MODE);
+		fallthrough;
 	case EXTCON_CHG_USB_ACA:
 	case EXTCON_CHG_USB_FAST:
 	case EXTCON_CHG_USB_SLOW:
