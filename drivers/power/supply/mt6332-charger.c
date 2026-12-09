@@ -313,9 +313,13 @@ static void mt6332_charger_poll(struct work_struct *work)
 
 	mutex_lock(&chg->lock);
 
-	/* the watchdog first: enable, then the kick */
+	/*
+	 * the watchdog first: enable, then the kick. WR reads back as set after the first kick:
+	 * regmap_write_bits, as regmap_update_bits would skip the write (then the watchdog
+	 * expired 30 min after boot and stopped charging)
+	 */
 	regmap_update_bits(map, MT6332_CHRWDT_CON0, MT6332_RG_CHRWDT_EN, MT6332_RG_CHRWDT_EN);
-	regmap_update_bits(map, MT6332_CHRWDT_CON0, MT6332_RG_CHRWDT_WR, MT6332_RG_CHRWDT_WR);
+	regmap_write_bits(map, MT6332_CHRWDT_CON0, MT6332_RG_CHRWDT_WR, MT6332_RG_CHRWDT_WR);
 
 	/*
 	 * debounced: a plug in or out can read wrong once (seen right after plugging in); after
