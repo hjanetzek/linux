@@ -22,7 +22,9 @@
  *   the battery temperature; charging pauses above 55 C and below 0 C, and resumes below 47 C
  *   and above 6 C (MediaTek's limits).
  * The charge current can also be set through the power_supply (constant_charge_current, up to
- * 1.5 A). The charge voltage is only read: the bootloader's conservative value stays.
+ * 1.5 A). The charge voltage: 4.2 V (the bootloader's conservative value), set again in each
+ * poll with a charger on: the PMIC goes back to its default 3.8 V when the charger is unplugged
+ * (MediaTek's kernel sets it every 10 s, set_cv_volt).
  *
  * Register layout from MediaTek's MT6795 kernel (charging_hw_mt_sw_charger.c, upmu_hw.h).
  */
@@ -87,7 +89,10 @@
 #define MT6332_CHR_CON10		0x8078
 #define MT6332_RG_ICH_SEL		GENMASK(4, 0)
 #define MT6332_CHR_CON11		0x807a
-#define MT6332_RG_CV_SEL		GENMASK(4, 0)
+#define MT6332_RG_CV_SEL		GENMASK(4, 0)	/* 4.6 V - 50 mV per step */
+#define MT6332_CHR_CON13		0x807e
+#define MT6332_RG_CV_PP_SEL		GENMASK(4, 0)
+#define MT6332_CV_SEL_4V2		0x08
 #define MT6332_CHRWDT_CON0		0x80e0
 #define MT6332_RG_CHRWDT_EN		BIT(0)
 #define MT6332_RG_CHRWDT_WR		BIT(7)
@@ -373,6 +378,8 @@ static void mt6332_charger_poll(struct work_struct *work)
 			 sta2 & MT6332_RGS_BAT_OV ? "battery over-voltage " : "",
 			 sta2 & MT6332_RGS_BATON_HT ? "battery hot" : "");
 	} else if (online && !chg->fault && !chg->temp_pause && (sta5 & MT6332_RGS_M3_EN)) {
+		regmap_update_bits(map, MT6332_CHR_CON11, MT6332_RG_CV_SEL, MT6332_CV_SEL_4V2);
+		regmap_update_bits(map, MT6332_CHR_CON13, MT6332_RG_CV_PP_SEL, MT6332_CV_SEL_4V2);
 		/* on only with the battery switch on: no pre-charge of a deeply drained battery here */
 		regmap_update_bits(map, MT6332_CHR_CON2, MT6332_RG_PWM_EN, MT6332_RG_PWM_EN);
 	}
