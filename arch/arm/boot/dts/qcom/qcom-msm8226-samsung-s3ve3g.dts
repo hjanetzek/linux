@@ -402,6 +402,59 @@
 	status = "okay";
 };
 
+&gpu {
+	status = "okay";
+};
+
+&mdss {
+	/*
+	 * MMSS_MISC_AHB_CLK was only the DSI's ("core_mmss"): when the DSI powered down (blank), it
+	 * went off and with it register access to the whole MDSS (external aborts in the MDP on
+	 * unblank). msm's MDSS driver keeps all of its node's clocks on while active.
+	 */
+	clocks = <&mmcc MDSS_AHB_CLK>,
+		 <&mmcc MDSS_AXI_CLK>,
+		 <&mmcc MDSS_VSYNC_CLK>,
+		 <&mmcc MMSS_MISC_AHB_CLK>;
+	clock-names = "iface",
+		      "bus",
+		      "vsync",
+		      "misc_ahb";
+
+	status = "okay";
+};
+
+/* the panel: S6E8AA0A AMOLED, 720x1280 video mode, 4 lanes (downstream msm8226-sec-s3ve3geur-r04) */
+&mdss_dsi0 {
+	vdda-supply = <&pm8226_l4>;
+	vdd-supply = <&pm8226_l15>;
+	vddio-supply = <&pm8226_l8>;
+
+	panel@0 {
+		compatible = "samsung,s3ve3g-panel-s6e8aa0a";
+		reg = <0>;
+
+		reset-gpios = <&tlmm 25 GPIO_ACTIVE_LOW>;
+		/* qcom,disp-on-gpio */
+		enable-gpios = <&tlmm 73 GPIO_ACTIVE_HIGH>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	remote-endpoint = <&panel_in>;
+	data-lanes = <0 1 2 3>;
+};
+
+&mdss_dsi0_phy {
+	vddio-supply = <&pm8226_l8>;
+};
+
 &pronto {
 	vddmx-supply = <&pm8226_l3>;
 	vddpx-supply = <&pm8226_l6>;
