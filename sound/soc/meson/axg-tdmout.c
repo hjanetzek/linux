@@ -239,6 +239,7 @@ static const struct axg_tdm_formatter_driver axg_tdmout_drv = {
 	.ops		= &axg_tdmout_ops,
 	.quirks		= &(const struct axg_tdm_formatter_hw) {
 		.skew_offset = 1,
+		.swap_reg = TDMOUT_SWAP,
 	},
 };
 
@@ -248,6 +249,7 @@ static const struct axg_tdm_formatter_driver g12a_tdmout_drv = {
 	.ops		= &axg_tdmout_ops,
 	.quirks		= &(const struct axg_tdm_formatter_hw) {
 		.skew_offset = 2,
+		.swap_reg = TDMOUT_SWAP,
 	},
 };
 
@@ -308,6 +310,7 @@ static const struct axg_tdm_formatter_driver sm1_tdmout_drv = {
 	.ops		= &axg_tdmout_ops,
 	.quirks		= &(const struct axg_tdm_formatter_hw) {
 		.skew_offset = 2,
+		.swap_reg = TDMOUT_SWAP,
 	},
 };
 
