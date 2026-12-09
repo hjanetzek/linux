@@ -565,6 +565,15 @@ static void mdp5_crtc_atomic_enable(struct drm_crtc *crtc,
 		}
 	}
 
+	/*
+	 * The irq masks from the new state: atomic_flush copies them too, but with the planes
+	 * committed after the modeset enables it runs after this, and the vblank irq would be
+	 * registered with an old (empty) mask: no vblank, page flips never complete
+	 */
+	mdp5_crtc->vblank.irqmask = mdp5_cstate->vblank_irqmask;
+	mdp5_crtc->err.irqmask = mdp5_cstate->err_irqmask;
+	mdp5_crtc->pp_done.irqmask = mdp5_cstate->pp_done_irqmask;
+
 	/* Restore vblank irq handling after power is enabled */
 	mdp5_crtc_vblank_on(crtc);
 
