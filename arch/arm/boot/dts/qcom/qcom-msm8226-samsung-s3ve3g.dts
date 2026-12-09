@@ -421,6 +421,17 @@
 	smd-edge {
 		wcnss {
 			status = "okay";
+
+			/*
+			 * Level, as wcn36xx requests them (IRQF_TRIGGER_HIGH): with the
+			 * edge type from the DT, the second probe after a firmware
+			 * restart can't map them again ("type mismatch"), and Wi-Fi
+			 * stays gone
+			 */
+			wifi {
+				interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 146 IRQ_TYPE_LEVEL_HIGH>;
+			};
 		};
 	};
 };
