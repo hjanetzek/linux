@@ -69,6 +69,7 @@ struct pll_28nm_cached_state {
 
 struct dsi_pll_28nm {
 	struct clk_hw clk_hw;
+	struct clk_hw *byte_mux;
 
 	struct msm_dsi_phy *phy;
 
@@ -405,6 +406,22 @@ static int dsi_pll_28nm_vco_prepare_8226(struct clk_hw *hw)
 	pll_28nm_software_reset(pll_28nm);
 
 	/*
+	 * The reset (and the PHY reset before it) cleared VREG_CFG, the byte clock mux, while the
+	 * clock framework still has the parent it read at registration (the bootloader's: the
+	 * indirect path), so it never writes it again: the byte clock would come straight from
+	 * the VCO, twice the rate the DSI controller is set up for (HS FIFO underflow on every
+	 * line, no high-speed transfers). Write the mux as the framework has it.
+	 */
+	if (pll_28nm->byte_mux) {
+		val = readl(base + REG_DSI_28nm_PHY_PLL_VREG_CFG);
+		if (clk_hw_get_parent_index(pll_28nm->byte_mux) == 1)
+			val |= DSI_28nm_PHY_PLL_VREG_CFG_POSTDIV1_BYPASS_B;
+		else
+			val &= ~DSI_28nm_PHY_PLL_VREG_CFG_POSTDIV1_BYPASS_B;
+		writel(val, base + REG_DSI_28nm_PHY_PLL_VREG_CFG);
+	}
+
+	/*
 	 * PLL power up sequence.
 	 * Add necessary delays recommended by hardware.
 	 */
@@ -678,6 +695,7 @@ static int pll_28nm_register(struct dsi_pll_28nm *pll_28nm, struct clk_hw **prov
 				REG_DSI_28nm_PHY_PLL_VREG_CFG, 1, 1, 0, NULL);
 	if (IS_ERR(byte_mux))
 		return PTR_ERR(byte_mux);
+	pll_28nm->byte_mux = byte_mux;
 
 	snprintf(clk_name, sizeof(clk_name), "dsi%dpllbyte", pll_28nm->phy->id);
 	hw = devm_clk_hw_register_fixed_factor_parent_hw(dev, clk_name,
