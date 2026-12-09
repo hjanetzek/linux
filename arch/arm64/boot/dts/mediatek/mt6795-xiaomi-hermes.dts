@@ -129,6 +129,10 @@
 		mediatek,platform = <&afe>;
 		mediatek,audio-codec = <&mt6331_codec>;
 		mediatek,speaker-amplifier = <&speaker_amp>;
+		/* the headphone jack's switch: high with a plug in */
+		hp-det-gpios = <&pio 13 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&jack_pins>;
 	};
 
 	vreg_emmc_vccq: regulator-emmc-vccq {
@@ -163,6 +167,15 @@
 			pinmux = <PINMUX_GPIO180__FUNC_AUD_CLK_MOSI>,
 				 <PINMUX_GPIO181__FUNC_AUD_DAT_MISO_1>,
 				 <PINMUX_GPIO182__FUNC_AUD_DAT_MOSI_1>;
+		};
+	};
+
+	/* the headphone jack's switch (downstream GPIO_ACCDET_EINT_PIN): input, no pull */
+	jack_pins: jack-pins {
+		pins-detect {
+			pinmux = <PINMUX_GPIO13__FUNC_GPIO13>;
+			input-enable;
+			bias-disable;
 		};
 	};
 
