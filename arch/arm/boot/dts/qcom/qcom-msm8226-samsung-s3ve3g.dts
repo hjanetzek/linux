@@ -408,12 +408,17 @@
 
 /*
  * msm (since 6.17) needs an IOMMU for the display (no phys contiguous scanout without one) and
- * for the GPU (the VRAM carveout is gone): the MDP's is enabled here. The GPU's (kgsl_iommu,
- * 0xfdb10000, no TrustZone secure id) has no driver, and msm doesn't bind with a GPU it can't
- * set up: the GPU stays off.
+ * for the GPU (the VRAM carveout is gone): the MDP's on qcom_iommu (TrustZone owns its global
+ * registers), the GPU's (kgsl_iommu, no TrustZone secure id) on arm-smmu.
  */
 &gpu {
-	status = "disabled";
+	/* gfx3d_user (stream 0) and gfx3d_priv (1): the CP fetches privileged */
+	iommus = <&gpu_iommu 0>, <&gpu_iommu 1>;
+	status = "okay";
+};
+
+&gpu_iommu {
+	status = "okay";
 };
 
 &mdp_iommu {

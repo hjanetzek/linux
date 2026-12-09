@@ -1431,6 +1431,28 @@
 			};
 		};
 
+		/*
+		 * The GPU's IOMMU (kgsl_iommu downstream): an SMMU v1 whose global registers the
+		 * kernel programs (no TrustZone secure id). Context banks at +0x8000: gfx3d_user
+		 * (stream 0), gfx3d_priv (1), gfx3d_spare (2).
+		 */
+		gpu_iommu: iommu@fdb10000 {
+			compatible = "qcom,msm8226-smmu-v1", "arm,smmu-v1";
+			reg = <0xfdb10000 0x10000>;
+			#global-interrupts = <1>;
+			interrupts = <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>;
+			#iommu-cells = <1>;
+			clocks = <&mmcc OXILICX_AHB_CLK>,
+				 <&mmcc OXILICX_AXI_CLK>,
+				 <&mmcc OXILI_GFX3D_CLK>;
+			clock-names = "iface", "bus", "core";
+			power-domains = <&mmcc OXILICX_GDSC>;
+			status = "disabled";
+		};
+
 		gpu: gpu@fdb00000 {
 			compatible = "qcom,adreno-305.18", "qcom,adreno";
 			reg = <0xfdb00000 0x10000>;
