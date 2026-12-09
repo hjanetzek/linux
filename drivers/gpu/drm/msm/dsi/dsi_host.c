@@ -924,15 +924,16 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 	dsi_write(msm_host, REG_DSI_LANE_SWAP_CTRL,
 		  DSI_LANE_SWAP_CTRL_DLN_SWAP_SEL(msm_host->dlane_swap));
 
-	if (!(flags & MIPI_DSI_CLOCK_NON_CONTINUOUS)) {
-		lane_ctrl = dsi_read(msm_host, REG_DSI_LANE_CTRL);
-
-		if (msm_dsi_phy_set_continuous_clock(phy, true))
-			lane_ctrl &= ~DSI_LANE_CTRL_HS_REQ_SEL_PHY;
-
-		dsi_write(msm_host, REG_DSI_LANE_CTRL,
-			lane_ctrl | DSI_LANE_CTRL_CLKLN_HS_FORCE_REQUEST);
-	}
+	/*
+	 * The clock lane in LP-11 while the panel is reset and initialized (its prepare runs after
+	 * this): a panel coming out of reset with the clock lane in HS may answer commands but
+	 * never take the video stream. The bootloader may have left it forced to HS, which the
+	 * controller reset keeps. A continuous clock is forced on in msm_dsi_host_clock_hs(),
+	 * from the bridge's enable, after the panel's prepare.
+	 */
+	lane_ctrl = dsi_read(msm_host, REG_DSI_LANE_CTRL);
+	dsi_write(msm_host, REG_DSI_LANE_CTRL,
+		  lane_ctrl & ~DSI_LANE_CTRL_CLKLN_HS_FORCE_REQUEST);
 
 	data |= DSI_CTRL_ENABLE;
 
@@ -2458,6 +2459,22 @@ int msm_dsi_host_enable(struct mipi_dsi_host *host)
 	 */
 	msm_host->enabled = true;
 	return 0;
+}
+
+/* a continuous clock: the clock lane forced to HS, once the panel is initialized */
+void msm_dsi_host_clock_hs(struct mipi_dsi_host *host, struct msm_dsi_phy *phy)
+{
+	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+	u32 lane_ctrl;
+
+	if (msm_host->mode_flags & MIPI_DSI_CLOCK_NON_CONTINUOUS)
+		return;
+
+	lane_ctrl = dsi_read(msm_host, REG_DSI_LANE_CTRL);
+	if (msm_dsi_phy_set_continuous_clock(phy, true))
+		lane_ctrl &= ~DSI_LANE_CTRL_HS_REQ_SEL_PHY;
+	dsi_write(msm_host, REG_DSI_LANE_CTRL,
+		  lane_ctrl | DSI_LANE_CTRL_CLKLN_HS_FORCE_REQUEST);
 }
 
 int msm_dsi_host_disable(struct mipi_dsi_host *host)
