@@ -387,6 +387,18 @@
 				regulator-always-on;
 			};
 
+			/*
+			 * The CPUs' SRAM (downstream VSRAM_CA7): mediatek-cpufreq keeps it 100-200 mV above
+			 * vdvfs2, at most 1.15 V (downstream mt_cpufreq_64.c: NORMAL_DIFF_VRSAM_VPROC 100 mV,
+			 * MAX_VSRAM_VOLT 1150 mV). LK leaves it at 1.1 V: below the 2158 MHz Vproc.
+			 */
+			mt6332_vsram_reg: ldo-vsram {
+				regulator-name = "vsram_dvfs2";
+				regulator-min-microvolt = <1000000>;
+				regulator-max-microvolt = <1150000>;
+				regulator-always-on;
+			};
+
 			/* the USB PHY's 3.3 V (downstream: MT6332_POWER_LDO_VUSB33, VOL_3300) */
 			mt6332_vusb33_reg: ldo-vusb33 {
 				regulator-name = "vusb33";
@@ -507,20 +519,39 @@
 			opp-microvolt = <1062500>;
 		};
 
+		/*
+		 * Downstream's 2.158 GHz segment top at its nominal 1.15 V (vsram 1.15 V too): a boost
+		 * frequency, only with /sys/devices/system/cpu/cpufreq/boost = 1
+		 */
+		/*
+		 * A boost frequency (only with /sys/devices/system/cpu/cpufreq/boost = 1). 2080 and
+		 * 2158 MHz (downstream's top, which it reaches only by frequency hopping) hang at
+		 * 1.15 V when switched to directly through MAINPLL, also with a longer PLL settle
+		 * time or a PLL restart: probably the current step, FHCTL would avoid it. Full load on
+		 * all 8 cores at 2 GHz: 92 C within 30 s without a heatsink, and the battery drops
+		 * below 3 V (brownout) even on a 1 A charger.
+		 */
+		opp-2002000000 {
+			opp-hz = /bits/ 64 <2002000000>;
+			opp-microvolt = <1150000>;
+			turbo-mode;
+		};
+
+
 
 
 
 	};
 };
 
-&cpu0 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
-&cpu1 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
-&cpu2 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
-&cpu3 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
-&cpu4 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
-&cpu5 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
-&cpu6 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
-&cpu7 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; #cooling-cells = <2>; };
+&cpu0 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
+&cpu1 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
+&cpu2 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
+&cpu3 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
+&cpu4 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
+&cpu5 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
+&cpu6 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
+&cpu7 { clocks = <&infracfg CLK_INFRA_CA53_C0_SEL>, <&apmixedsys CLK_APMIXED_MAINPLL>, <&infracfg CLK_INFRA_CA53_C1_SEL>; clock-names = "cpu", "intermediate", "cpu-shared"; operating-points-v2 = <&cpu_opp_table>; proc-supply = <&mt6332_vdvfs2_reg>; sram-supply = <&mt6332_vsram_reg>; #cooling-cells = <2>; };
 
 &cpu_thermal {
 	cooling-maps {
