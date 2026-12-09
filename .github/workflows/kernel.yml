@@ -78,12 +78,19 @@ jobs:
           [ "$(ls "$RUNNER_TEMP/series/patches" | wc -l)" = "$N" ]
           printf 'BRANCH=%s\nSHA=%s\n' "$BRANCH" "$SHA" > "$RUNNER_TEMP/series/series.env"
           asset=$BRANCH-${SHA:0:12}.tar.gz
-          tar -czf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/series" .
+          # reproducible bytes (recipes may reference the asset with its sha512)
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/series" -cf - . |
+            gzip -9n > "$RUNNER_TEMP/$asset"
           tag=series/$BRANCH
           gh release view "$tag" >/dev/null 2>&1 ||
             gh release create "$tag" --target "$SHA" --prerelease --title "$BRANCH: patch series" \
               --notes "The patch series of $BRANCH (one asset per pushed commit), made by the nura-ci strand's kernel.yml for nura-builds' recipes."
-          gh release upload "$tag" "$RUNNER_TEMP/$asset" --clobber
+          # never replaced: a recipe may already reference this asset by its checksum
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
+            echo "$asset is there already (kept)"
+          else
+            gh release upload "$tag" "$RUNNER_TEMP/$asset"
+          fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$asset"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "series: $N patches, $url" >> "$GITHUB_STEP_SUMMARY"
