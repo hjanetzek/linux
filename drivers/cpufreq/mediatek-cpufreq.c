@@ -647,6 +647,7 @@ static struct cpufreq_driver mtk_cpufreq_driver = {
 	.init = mtk_cpufreq_init,
 	.exit = mtk_cpufreq_exit,
 	.register_em = cpufreq_register_em_with_opp,
+	.set_boost = cpufreq_boost_set_sw,	/* turbo-mode OPPs: only with boost on */
 	.name = "mtk-cpufreq",
 };
 
