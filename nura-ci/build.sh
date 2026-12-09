@@ -20,5 +20,7 @@ rm -rf "$a"; mkdir -p "$a"
 cp "$out/arch/$ARCH/boot/${IMAGE:-Image}" "$out/arch/$ARCH/boot/dts/$DTB.dtb" "$out/.config" \
 	"$out/System.map" "$a/"
 [ ! -f "$out/vmlinuz" ] || cp "$out/vmlinuz" "$a/"
+# further boot image parts of the device's POST step (e.g. a QCDT dt.img)
+[ ! -d "$out/extra" ] || cp "$out/extra/"* "$a/"
 cat "$out/include/config/kernel.release" > "$a/kernel.release"
 ls -la "$a"
