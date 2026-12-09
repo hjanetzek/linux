@@ -163,7 +163,13 @@ jobs:
           done
           [ -n "$id" ] || { echo "nura-builds' run didn't appear"; exit 1; }
           echo "nura-builds: https://github.com/hjanetzek/nura-builds/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
-          gh run watch "$id" -R hjanetzek/nura-builds --interval 60 --exit-status > /dev/null
+          # polled, an API error (rate limit) only delays: the run's conclusion counts
+          until [ "$(gh run view "$id" -R hjanetzek/nura-builds --json status --jq .status 2>/dev/null)" = completed ]; do
+            sleep 120
+          done
+          c=$(gh run view "$id" -R hjanetzek/nura-builds --json conclusion --jq .conclusion)
+          echo "nura-builds: $c" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$c" = success ]
 
   arch-builds:
     needs: [series, build]
@@ -205,4 +211,10 @@ jobs:
           done
           [ -n "$id" ] || { echo "arch-builds' run didn't appear"; exit 1; }
           echo "arch-builds: https://github.com/hjanetzek/arch-builds/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
-          gh run watch "$id" -R hjanetzek/arch-builds --interval 60 --exit-status > /dev/null
+          # polled, an API error (rate limit) only delays: the run's conclusion counts
+          until [ "$(gh run view "$id" -R hjanetzek/arch-builds --json status --jq .status 2>/dev/null)" = completed ]; do
+            sleep 120
+          done
+          c=$(gh run view "$id" -R hjanetzek/arch-builds --json conclusion --jq .conclusion)
+          echo "arch-builds: $c" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$c" = success ]
