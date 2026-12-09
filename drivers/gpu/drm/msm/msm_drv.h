@@ -41,6 +41,8 @@ struct drm_fb_helper;
 struct drm_fb_helper_surface_size;
 
 struct msm_kms;
+
+extern bool msm_reglog;
 struct msm_gpu;
 struct msm_mmu;
 struct msm_mdss;

@@ -386,6 +386,14 @@ static void mdp5_crtc_mode_set_nofb(struct drm_crtc *crtc)
 			MDP5_LM_OUT_SIZE_WIDTH(mixer_width) |
 			MDP5_LM_OUT_SIZE_HEIGHT(mode->vdisplay));
 
+	/*
+	 * A black border colour: shown where no plane is staged (a modeset before the first plane
+	 * commit, a CRTC enabled with its plane off); its reset/bootloader value was blue on
+	 * MSM8226.
+	 */
+	mdp5_write(mdp5_kms, REG_MDP5_LM_BORDER_COLOR_0(lm), 0);
+	mdp5_write(mdp5_kms, REG_MDP5_LM_BORDER_COLOR_1(lm), 0);
+
 	/* Assign mixer to LEFT side in source split mode */
 	val = mdp5_read(mdp5_kms, REG_MDP5_LM_BLEND_COLOR_OUT(lm));
 	val &= ~MDP5_LM_BLEND_COLOR_OUT_SPLIT_LEFT_RIGHT;
@@ -397,6 +405,8 @@ static void mdp5_crtc_mode_set_nofb(struct drm_crtc *crtc)
 		mdp5_write(mdp5_kms, REG_MDP5_LM_OUT_SIZE(r_lm),
 			   MDP5_LM_OUT_SIZE_WIDTH(mixer_width) |
 			   MDP5_LM_OUT_SIZE_HEIGHT(mode->vdisplay));
+		mdp5_write(mdp5_kms, REG_MDP5_LM_BORDER_COLOR_0(r_lm), 0);
+		mdp5_write(mdp5_kms, REG_MDP5_LM_BORDER_COLOR_1(r_lm), 0);
 
 		/* Assign mixer to RIGHT side in source split mode */
 		val = mdp5_read(mdp5_kms, REG_MDP5_LM_BLEND_COLOR_OUT(r_lm));
@@ -564,6 +574,15 @@ static void mdp5_crtc_atomic_enable(struct drm_crtc *crtc,
 					    &mdp5_cstate->pipeline, 0, false);
 		}
 	}
+
+	/*
+	 * The irq masks from the new state: atomic_flush copies them too, but with the planes
+	 * committed after the modeset enables it runs after this, and the vblank irq would be
+	 * registered with an old (empty) mask: no vblank, page flips never complete
+	 */
+	mdp5_crtc->vblank.irqmask = mdp5_cstate->vblank_irqmask;
+	mdp5_crtc->err.irqmask = mdp5_cstate->err_irqmask;
+	mdp5_crtc->pp_done.irqmask = mdp5_cstate->pp_done_irqmask;
 
 	/* Restore vblank irq handling after power is enabled */
 	mdp5_crtc_vblank_on(crtc);

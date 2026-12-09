@@ -289,6 +289,10 @@ static void arm_smmu_tlb_inv_range_s1(unsigned long iova, size_t size,
 	if (smmu->features & ARM_SMMU_FEAT_COHERENT_WALK)
 		wmb();
 
+	/* SMMU v1 has no TLBIVAL (MSM8226's GPU SMMU ignores it: stale TLB entries) */
+	if (reg == ARM_SMMU_CB_S1_TLBIVAL && smmu->version == ARM_SMMU_V1)
+		reg = ARM_SMMU_CB_S1_TLBIVA;
+
 	if (cfg->fmt != ARM_SMMU_CTX_FMT_AARCH64) {
 		iova = (iova >> 12) << 12;
 		iova |= cfg->asid;
@@ -655,6 +659,13 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 		reg |= ARM_SMMU_SCTLR_S1_ASIDPNE;
 	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
 		reg |= ARM_SMMU_SCTLR_E;
+
+	/*
+	 * MSM8226's GPU SMMU (Qualcomm SMMU v1): no access flag, as downstream programs it; with
+	 * AFE every access to a mapped page gives an access flag fault.
+	 */
+	if (of_device_is_compatible(smmu->dev->of_node, "qcom,msm8226-smmu-v1"))
+		reg &= ~ARM_SMMU_SCTLR_AFE;
 
 	if (smmu->impl && smmu->impl->write_sctlr)
 		smmu->impl->write_sctlr(smmu, idx, reg);
@@ -1712,6 +1723,22 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	if (smmu->impl && smmu->impl->reset)
 		smmu->impl->reset(smmu);
 
+	/*
+	 * MSM8226's GPU SMMU: downstream's "bfb" settings (qcom,iommu-bfb-regs/-data of
+	 * &kgsl_iommu in msm8226-iommu.dtsi), implementation-defined TLB/prefetch configuration
+	 * the downstream kernel writes on every attach.
+	 */
+	if (of_device_is_compatible(smmu->dev->of_node, "qcom,msm8226-smmu-v1")) {
+		static const u32 bfb[][2] = {
+			{ 0x204c, 0x3 }, { 0x2050, 0x0 }, { 0x2514, 0x4 }, { 0x2540, 0x10 },
+			{ 0x256c, 0x0 }, { 0x20ac, 0x0 }, { 0x215c, 0x1 }, { 0x220c, 0x11 },
+			{ 0x2314, 0x0 }, { 0x2394, 0x1 }, { 0x2414, 0x41 }, { 0x2008, 0x0 },
+		};
+
+		for (i = 0; i < ARRAY_SIZE(bfb); i++)
+			writel_relaxed(bfb[i][1], smmu->base + bfb[i][0]);
+	}
+
 	/* Push the button */
 	arm_smmu_tlb_sync_global(smmu);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sCR0, reg);
@@ -1854,6 +1881,12 @@ static int arm_smmu_device_cfg_probe(struct arm_smmu_device *smmu)
 			2 * size << smmu->pgshift, smmu->numpage);
 	/* Now properly encode NUMPAGE to subsequently derive SMMU_CB_BASE */
 	smmu->numpage = size;
+	/*
+	 * MSM8226's GPU SMMU (Qualcomm SMMU v1) reports 4 pages per half, but its context banks
+	 * are at +0x8000 (downstream's kgsl_iommu: gfx3d_user at 0xfdb18000).
+	 */
+	if (of_device_is_compatible(smmu->dev->of_node, "qcom,msm8226-smmu-v1"))
+		smmu->numpage = 8;
 
 	smmu->num_s2_context_banks = FIELD_GET(ARM_SMMU_ID1_NUMS2CB, id);
 	smmu->num_context_banks = FIELD_GET(ARM_SMMU_ID1_NUMCB, id);
@@ -1953,6 +1986,7 @@ ARM_SMMU_MATCH_DATA(qcom_smmuv2, ARM_SMMU_V2, QCOM_SMMUV2);
 
 static const struct of_device_id arm_smmu_of_match[] = {
 	{ .compatible = "arm,smmu-v1", .data = &smmu_generic_v1 },
+	{ .compatible = "qcom,msm8226-smmu-v1", .data = &smmu_generic_v1 },
 	{ .compatible = "arm,smmu-v2", .data = &smmu_generic_v2 },
 	{ .compatible = "arm,mmu-400", .data = &smmu_generic_v1 },
 	{ .compatible = "arm,mmu-401", .data = &arm_mmu401 },

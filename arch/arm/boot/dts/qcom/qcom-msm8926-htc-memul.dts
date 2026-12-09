@@ -7,11 +7,13 @@
 
 #include "msm8926.dtsi"
 #include "pm8226.dtsi"
+#include <dt-bindings/leds/common.h>
 
 /delete-node/ &adsp_region;
 /delete-node/ &mba_region;
 /delete-node/ &mpss_region;
 /delete-node/ &smem_region;
+/delete-node/ &wcnss_region;
 
 / {
 	model = "HTC One Mini 2";
@@ -195,6 +197,10 @@
 	/* TPS61310 Flash/Torch @ 33 */
 };
 
+&gpu {
+	status = "okay";
+};
+
 &modem {
 	mx-supply = <&pm8226_l3>;
 	pll-supply = <&pm8226_l8>;
@@ -207,6 +213,113 @@
 
 &pm8226_vib {
 	status = "okay";
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&pm8226_l4>;
+	vdd-supply = <&pm8226_l23>;
+	vddio-supply = <&pm8226_lvs1>;
+
+	panel@0 {
+		compatible = "htc,memul-panel-novatek35521";
+		reg = <0>;
+
+		// qcom,platform-enable-gpio = <&msmgpio 109 0>;
+		// qcom,platform-reset-gpio = <&msmgpio 25 0>;
+		// qcom,platform-te-gpio = <&msmgpio 24 0>;
+		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>; // FIXME most likely wrong
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	remote-endpoint = <&panel_in>;
+	data-lanes = <0 1 2>;
+};
+
+&mdss_dsi0_phy {
+	vddio-supply = <&pm8226_l8>;
+};
+
+&pm8226_lpg {
+	// FIXME not even sure if this fits here, or used downstream at all?!
+	//qcom,dtest = <1 2>, // FIXME validate '2' "flags denoting how the value should be outputted"
+	//	     <0 0>,
+	//	     <0 0>,
+	//	     <0 0>,
+	//	     <0 0>,
+	//	     <2 2>;
+
+	pinctrl-0 = <&test>, <&test2>;
+	pinctrl-names = "default";
+
+	status = "okay";
+
+	// mpp4 - routing to dtest1 - pwm0 (+1=@1)
+	// or I think it's rather: pwm0 - routing to dtest1 - routing to mpp4 - which is connected to LED
+	led@1 {
+		reg = <1>;
+		color = <LED_COLOR_ID_GREEN>;
+		function = LED_FUNCTION_INDICATOR;
+	};
+
+	// mpp6 - routing to dtest2 - pwm5 (+1=@6)
+	led@6 {
+		reg = <6>;
+		color = <LED_COLOR_ID_AMBER>;
+		function = LED_FUNCTION_INDICATOR;
+	};
+};
+
+&pm8226_mpps {
+	test: test-state {
+		pins = "mpp4";
+		function = "sink"; // confirmed qcom,mode-ctrl = <0x60>;
+		output-low;
+		qcom,dtest = <1>; // confirmed qcom,source-sel = <0x08>;
+	};
+
+	test2: test2-state {
+		pins = "mpp6";
+		function = "sink"; // confirmed qcom,mode-ctrl = <0x60>;
+		output-low;
+		qcom,dtest = <2>; // confirmed qcom,source-sel = <0x0a>;
+	};
+};
+
+&pronto {
+	// TODO: .mbn would be better but squashed firmware seems broken
+	firmware-name = "qcom/msm8926/memul/wcnss.mdt";
+
+	vddmx-supply = <&pm8226_l3>;
+	vddpx-supply = <&pm8226_l6>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&wcnss_pin_a>;
+
+	status = "okay";
+
+	iris {
+		vddxo-supply = <&pm8226_l10>;
+		vddrfa-supply = <&pm8226_l24>;
+		vddpa-supply = <&pm8226_l16>;
+		vdddig-supply = <&pm8226_l24>;
+	};
+
+	smd-edge {
+		wcnss {
+			status = "okay";
+		};
+	};
 };
 
 &rpm_requests {
@@ -382,6 +495,15 @@
 	qcom,minimum-input-voltage = <4300000>;
 
 	status = "okay";
+};
+
+&tlmm {
+	wcnss_pin_a: wcnss-pin-active-state {
+		pins =  "gpio40", "gpio41", "gpio42", "gpio43", "gpio44";
+		function = "wlan";
+		drive-strength = <6>;
+		bias-pull-down;
+	};
 };
 
 &usb {

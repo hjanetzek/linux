@@ -244,9 +244,15 @@ void msm_atomic_commit_tail(struct drm_atomic_commit *state)
 	/*
 	 * Push atomic updates down to hardware:
 	 */
+	/*
+	 * Enables before planes (as drm_atomic_helper_commit_tail_rpm()): on MDP5 v1.1 (MSM8226) the
+	 * mixer and interface side needs the DSI PLL's pixel clock, which the DSI bridge only brings
+	 * back in its pre_enable; flushing planes into an enabling CRTC first aborts (external abort
+	 * on the LM registers after a blank/unblank)
+	 */
 	drm_atomic_helper_commit_modeset_disables(dev, state);
-	drm_atomic_helper_commit_planes(dev, state, 0);
 	drm_atomic_helper_commit_modeset_enables(dev, state);
+	drm_atomic_helper_commit_planes(dev, state, DRM_PLANE_COMMIT_ACTIVE_ONLY);
 
 	if (async) {
 		struct msm_pending_timer *timer =

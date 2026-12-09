@@ -72,8 +72,30 @@ static int qcom_rng_read(struct qcom_rng *rng, u8 *data, unsigned int max)
 static int qcom_hwrng_init(struct hwrng *hwrng)
 {
 	struct qcom_rng *qrng = container_of(hwrng, struct qcom_rng, hwrng);
+	u32 val;
+	int ret;
 
-	return clk_prepare_enable(qrng->clk);
+	ret = clk_prepare_enable(qrng->clk);
+	if (ret)
+		return ret;
+
+	/*
+	 * The older "qcom,prng" block (e.g. MSM8226): enable it unless TrustZone or the bootloader
+	 * already did, as the driver did before it became hwrng-only
+	 */
+	val = readl_relaxed(qrng->base + PRNG_CONFIG);
+	if (!(val & PRNG_CONFIG_HW_ENABLE)) {
+		val = readl_relaxed(qrng->base + PRNG_LFSR_CFG);
+		val &= ~PRNG_LFSR_CFG_MASK;
+		val |= PRNG_LFSR_CFG_CLOCKS;
+		writel(val, qrng->base + PRNG_LFSR_CFG);
+
+		val = readl_relaxed(qrng->base + PRNG_CONFIG);
+		val |= PRNG_CONFIG_HW_ENABLE;
+		writel(val, qrng->base + PRNG_CONFIG);
+	}
+
+	return 0;
 }
 
 static int qcom_hwrng_read(struct hwrng *hwrng, void *data, size_t max, bool wait)
@@ -129,8 +151,13 @@ static int qcom_rng_probe(struct platform_device *pdev)
 	return ret;
 }
 
+/*
+ * nura-builds (Samsung Galaxy S III Neo, a device for tinkering): the "qcom,prng" block as a
+ * hwrng too, so that it seeds the kernel's random pool at boot (without it the CRNG took ~5 s to
+ * initialise and udevd waited for it). Upstream doesn't credit this PRNG as a true RNG.
+ */
 static struct qcom_rng_match_data qcom_prng_match_data = {
-	.hwrng_support = false,
+	.hwrng_support = true,
 };
 
 static struct qcom_rng_match_data qcom_prng_ee_match_data = {

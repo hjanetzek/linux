@@ -2,10 +2,12 @@
 // Copyright (c) 2018, Linaro Limited
 
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
 #include <sound/pcm.h>
+#include <sound/pcm_params.h>
 #include "common.h"
 
 #define SLIM_MAX_TX_PORTS 16
@@ -20,8 +22,16 @@ static int apq8096_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	struct snd_interval *channels = hw_param_interval(params,
 					SNDRV_PCM_HW_PARAM_CHANNELS);
 
+	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+
 	rate->min = rate->max = 48000;
 	channels->min = channels->max = 2;
+	/*
+	 * 16 bit on the back end, as sdm845.c: the MSM8226 ADSP firmware refuses to start a 24 bit
+	 * SLIMbus AFE port (AFE_PORT_CMD_DEVICE_START error 1); the DSP converts the front end's format
+	 */
+	snd_mask_none(fmt);
+	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
 
 	return 0;
 }
@@ -88,7 +98,21 @@ static int apq8096_init(struct snd_soc_pcm_runtime *rtd)
 	return 0;
 }
 
-static void apq8096_add_be_ops(struct snd_soc_card *card)
+/*
+ * MSM8226: the ADSP firmware plays 24 bit front end streams wrongly (as if packed, distorted and
+ * attenuated): 16 bit only on the front ends
+ */
+static int msm8226_fe_startup(struct snd_pcm_substream *substream)
+{
+	return snd_pcm_hw_constraint_mask64(substream->runtime, SNDRV_PCM_HW_PARAM_FORMAT,
+					    SNDRV_PCM_FMTBIT_S16_LE);
+}
+
+static const struct snd_soc_ops msm8226_fe_ops = {
+	.startup = msm8226_fe_startup,
+};
+
+static void apq8096_add_be_ops(struct snd_soc_card *card, bool fe_s16_only)
 {
 	struct snd_soc_dai_link *link;
 	int i;
@@ -98,6 +122,8 @@ static void apq8096_add_be_ops(struct snd_soc_card *card)
 			link->be_hw_params_fixup = apq8096_be_hw_params_fixup;
 			link->init = apq8096_init;
 			link->ops = &apq8096_ops;
+		} else if (fe_s16_only) {
+			link->ops = &msm8226_fe_ops;
 		}
 	}
 }
@@ -120,12 +146,13 @@ static int apq8096_platform_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	apq8096_add_be_ops(card);
+	apq8096_add_be_ops(card, of_device_is_compatible(dev->of_node, "qcom,msm8226-sndcard"));
 	return devm_snd_soc_register_card(dev, card);
 }
 
 static const struct of_device_id msm_snd_apq8096_dt_match[] = {
 	{.compatible = "qcom,apq8096-sndcard"},
+	{.compatible = "qcom,msm8226-sndcard"},
 	{}
 };
 

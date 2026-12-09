@@ -171,6 +171,9 @@ struct mdp5_encoder {
 static inline void mdp5_write(struct mdp5_kms *mdp5_kms, u32 reg, u32 data)
 {
 	WARN_ON(mdp5_kms->enable_count <= 0);
+	/* bring-up trace; not INTR_CLEAR (0x18) */
+	if (unlikely(msm_reglog) && reg != 0x18)
+		trace_printk("mdp5 w %05x %08x\n", reg, data);
 	writel(data, mdp5_kms->mmio + reg);
 }
 

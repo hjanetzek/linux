@@ -517,6 +517,9 @@ int q6asm_map_memory_regions(unsigned int dir, struct audio_client *ac,
 
 	buf[0].phys = phys;
 	buf[0].size = period_sz;
+	/* a new mapping (a stream prepared again): its first buffer is the next one */
+	ac->port[dir].dsp_buf = 0;
+	atomic_set(&ac->port[dir].hw_ptr, 0);
 
 	for (cnt = 1; cnt < periods; cnt++) {
 		if (period_sz > 0) {
@@ -1553,7 +1556,12 @@ int q6asm_write_async(struct audio_client *ac, uint32_t stream_id, uint32_t len,
 	spin_unlock_irqrestore(&ac->lock, flags);
 	rc = apr_send_pkt(ac->adev, pkt);
 	if (rc == pkt_size)
-		rc = 0;
+		return 0;
+
+	/* Not sent (-EAGAIN: no room in the channel): the buffer is still the next one */
+	spin_lock_irqsave(&ac->lock, flags);
+	port->dsp_buf = write->seq_id;
+	spin_unlock_irqrestore(&ac->lock, flags);
 
 	return rc;
 }

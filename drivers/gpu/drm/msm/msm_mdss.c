@@ -6,9 +6,11 @@
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/interconnect.h>
 #include <linux/irq.h>
 #include <linux/irqchip.h>
+#include <linux/of.h>
 #include <linux/irqdesc.h>
 #include <linux/irqchip/chained_irq.h>
 #include <linux/of_platform.h>
@@ -32,6 +34,7 @@ struct msm_mdss {
 	struct device *dev;
 
 	void __iomem *mmio;
+	void __iomem *vbif;	/* MSM8226: restored after a power collapse */
 	struct clk_bulk_data *clocks;
 	size_t num_clocks;
 	bool is_mdp5;
@@ -259,6 +262,30 @@ static int msm_mdss_enable(struct msm_mdss *msm_mdss)
 	}
 
 	/*
+	 * MSM8226: the MDP's IOMMU (SMMU at 0xfd928000, secure id 1) is set up by TrustZone at boot,
+	 * which lets the MDP's traffic through; a power collapse of the MDSS GDSC resets it, and then
+	 * the MDP hangs the bus. The downstream kernel has TZ restore it after each power-on
+	 * (msm_iommu_sec_program_iommu()), as we do here.
+	 */
+	if (msm_mdss->is_mdp5 && of_machine_is_compatible("qcom,msm8226") &&
+	    qcom_scm_restore_sec_cfg_available()) {
+		int sret = qcom_scm_restore_sec_cfg(1, 0);
+
+		dev_dbg(msm_mdss->dev, "restored the MDP IOMMU's secure config: %d\n", sret);
+	}
+
+	/*
+	 * The VBIF settings the bootloader left (downstream: qcom,vbif-settings of msm8226-mdss.dtsi)
+	 * are lost in a power collapse as well; without them the MDP underruns after each enable.
+	 */
+	if (msm_mdss->vbif) {
+		writel_relaxed(0x00000001, msm_mdss->vbif + 0x004);
+		writel_relaxed(0x00000707, msm_mdss->vbif + 0x0d8);
+		writel_relaxed(0x00000003, msm_mdss->vbif + 0x124);
+		wmb();
+	}
+
+	/*
 	 * Register access requires MDSS_MDP_CLK, which is not enabled by the
 	 * mdss on mdp5 hardware. Skip it for now.
 	 */
@@ -335,7 +362,7 @@ static int msm_mdss_reset(struct device *dev)
 /*
  * MDP5 MDSS uses at most three specified clocks.
  */
-#define MDP5_MDSS_NUM_CLOCKS 3
+#define MDP5_MDSS_NUM_CLOCKS 4
 static int mdp5_mdss_parse_clock(struct platform_device *pdev, struct clk_bulk_data **clocks)
 {
 	struct clk_bulk_data *bulk;
@@ -352,6 +379,11 @@ static int mdp5_mdss_parse_clock(struct platform_device *pdev, struct clk_bulk_d
 	bulk[num_clocks++].id = "iface";
 	bulk[num_clocks++].id = "bus";
 	bulk[num_clocks++].id = "vsync";
+	/*
+	 * MSM8226: MMSS_MISC_AHB_CLK, else only the DSI's: register access to the MDSS fails when
+	 * the DSI powers down while the MDP is still in use (optional)
+	 */
+	bulk[num_clocks++].id = "misc_ahb";
 
 	ret = devm_clk_bulk_get_optional(&pdev->dev, num_clocks, bulk);
 	if (ret)
@@ -392,6 +424,57 @@ static struct msm_mdss *msm_mdss_init(struct platform_device *pdev, bool is_mdp5
 		return ERR_CAST(msm_mdss->mmio);
 
 	dev_dbg(&pdev->dev, "mapped mdss address space @%p\n", msm_mdss->mmio);
+
+	if (is_mdp5 && of_machine_is_compatible("qcom,msm8226")) {
+		msm_mdss->vbif = devm_platform_ioremap_resource_byname(pdev, "vbif_phys");
+		if (IS_ERR(msm_mdss->vbif))
+			msm_mdss->vbif = NULL;
+	}
+
+	/*
+	 * MSM8226: the bootloader's splash screen is still scanned out (RGB0 from its physical
+	 * framebuffer). Once the MDP's IOMMU is attached (when the MDP probes, before
+	 * mdp5_kms_init()), those fetches fault, and the faults leave the MDP and the DSI
+	 * command DMA unusable until the next power collapse. Hand over as downstream does: a
+	 * black border fill (both mixers' border colour black, the splash pipe unstaged from both
+	 * CTLs, flushed), with the timing engine running, so the panel keeps getting a (black)
+	 * video stream and the MDP fetches nothing; wait for the flush to latch at the next vsync.
+	 * (Stopping the timing engine instead showed blue flashes before the boot splash.)
+	 */
+	if (is_mdp5 && of_machine_is_compatible("qcom,msm8226")) {
+		struct device_node *mdp = of_get_compatible_child(pdev->dev.of_node, "qcom,mdp5");
+		bool iommu = mdp && of_property_present(mdp, "iommus");
+		void __iomem *intf1 = iommu ? ioremap(0xfd921300, 4) : NULL;
+
+		of_node_put(mdp);
+		if (intf1) {
+			if (readl(intf1)) {
+				void __iomem *ctl = ioremap(0xfd900600, 0x200);
+				void __iomem *lm = ioremap(0xfd903200, 0xd00);
+
+				if (ctl && lm) {
+					/* LM0 (0x3100) and LM1 (0x3d00) border colour 0/1: black */
+					writel(0, lm + 0x008);
+					writel(0, lm + 0x010);
+					writel(0, lm + 0xc08);
+					writel(0, lm + 0xc10);
+					writel(0, ctl + 0x000);
+					writel(0, ctl + 0x004);
+					writel(0x3ffff, ctl + 0x018);
+					writel(0, ctl + 0x100);
+					writel(0, ctl + 0x104);
+					writel(0x3ffff, ctl + 0x118);
+					msleep(50);
+					dev_info(&pdev->dev, "splash handed over (black border fill) for the IOMMU\n");
+				}
+				if (lm)
+					iounmap(lm);
+				if (ctl)
+					iounmap(ctl);
+			}
+			iounmap(intf1);
+		}
+	}
 
 	ret = msm_mdss_parse_data_bus_icc_path(&pdev->dev, msm_mdss);
 	if (ret)

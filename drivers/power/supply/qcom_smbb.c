@@ -26,7 +26,12 @@
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
+#include <linux/extcon.h>
 #include <linux/extcon-provider.h>
+#include <linux/iio/consumer.h>
+#include <linux/math64.h>
+#include <linux/devm-helpers.h>
+#include <linux/workqueue.h>
 #include <linux/regulator/driver.h>
 
 #define SMBB_CHG_VMAX		0x040
@@ -37,6 +42,7 @@
 #define SMBB_CHG_VIN_MIN	0x047
 #define SMBB_CHG_CTRL		0x049
 #define CTRL_EN			BIT(7)
+#define CTRL_ON_BAT_FORCE	BIT(0)
 #define SMBB_CHG_VBAT_WEAK	0x052
 #define SMBB_CHG_IBAT_TERM_CHG	0x05b
 #define IBAT_TERM_CHG_IEOC	BIT(7)
@@ -121,8 +127,30 @@ struct smbb_charger {
 	struct power_supply *bat_psy;
 	struct regmap *regmap;
 
+	/* the interrupts are requested: chg-done from now on is an edge, latched */
+	bool irqs_ready;
+
+	/* re-arms the charger a while after its removal stopped it (see smbb_chg_gone_handler) */
+	struct delayed_work chg_gone_work;
+
+	/* optional: the battery voltage (PMIC VADC, microvolts) and a capacity estimate from it */
+	struct iio_channel *vbat;
+	/* optional: the battery current (PMIC IADC: milliamperes in IIO units, read scaled to microamperes; positive charging) */
+	struct iio_channel *ibat;
+	struct power_supply_battery_info *bat_info;
+	struct power_supply_desc bat_desc;
+	enum power_supply_property bat_props[12];
+
 	struct regulator_desc otg_rdesc;
 	struct regulator_dev *otg_reg;
+
+	/*
+	 * optional: a USB switch's extcon device (DT "extcon") telling the source's type; the USB
+	 * input limit follows it (smbb_source_work)
+	 */
+	struct extcon_dev *source_edev;
+	struct notifier_block source_nb;
+	struct work_struct source_work;
 };
 
 static const unsigned int smbb_usb_extcon_cable[] = {
@@ -371,11 +399,20 @@ static void smbb_set_line_flag(struct smbb_charger *chg, int irq, int flag)
 	dev_dbg(chg->dev, "status = %03lx\n", chg->status);
 }
 
+static void smbb_clear_chg_done(struct smbb_charger *chg)
+{
+	mutex_lock(&chg->statlock);
+	chg->status &= ~STATUS_CHG_DONE;
+	mutex_unlock(&chg->statlock);
+}
+
 static irqreturn_t smbb_usb_valid_handler(int irq, void *_data)
 {
 	struct smbb_charger *chg = _data;
 
 	smbb_set_line_flag(chg, irq, STATUS_USBIN_VALID);
+	if (!(chg->status & (STATUS_USBIN_VALID | STATUS_DCIN_VALID)))
+		smbb_clear_chg_done(chg);
 	extcon_set_state_sync(chg->edev, EXTCON_USB,
 				chg->status & STATUS_USBIN_VALID);
 	power_supply_changed(chg->usb_psy);
@@ -432,10 +469,31 @@ static irqreturn_t smbb_chg_done_handler(int irq, void *_data)
 {
 	struct smbb_charger *chg = _data;
 
-	smbb_set_line_flag(chg, irq, STATUS_CHG_DONE);
+	/*
+	 * The end of charge is a pulse on PM8226 (the line is low again when the handler reads it):
+	 * latch it, until charging starts again or the charger goes (downstream's qpnp-charger
+	 * latches it the same way). At probe the line level.
+	 */
+	if (READ_ONCE(chg->irqs_ready)) {
+		mutex_lock(&chg->statlock);
+		chg->status |= STATUS_CHG_DONE;
+		mutex_unlock(&chg->statlock);
+	} else {
+		smbb_set_line_flag(chg, irq, STATUS_CHG_DONE);
+	}
 	power_supply_changed(chg->bat_psy);
 
 	return IRQ_HANDLED;
+}
+
+static void smbb_chg_gone_work(struct work_struct *work)
+{
+	struct smbb_charger *chg = container_of(to_delayed_work(work), struct smbb_charger,
+						chg_gone_work);
+
+	/* charging back on: without a charger the buck has no input and stays off */
+	regmap_update_bits(chg->regmap, chg->addr + SMBB_CHG_CTRL,
+			   CTRL_EN | CTRL_ON_BAT_FORCE, CTRL_EN);
 }
 
 static irqreturn_t smbb_chg_gone_handler(int irq, void *_data)
@@ -443,6 +501,17 @@ static irqreturn_t smbb_chg_gone_handler(int irq, void *_data)
 	struct smbb_charger *chg = _data;
 
 	smbb_set_line_flag(chg, irq, STATUS_CHG_GONE);
+	/*
+	 * The charger was pulled while the buck ran: it keeps USBIN up (reverse boost) from the
+	 * battery. Stop charging and run on the battery, and re-arm the charger after a second, as
+	 * downstream's qpnp-charger does (chg_gone handler, arb_stop_work).
+	 */
+	if (chg->status & STATUS_CHG_GONE) {
+		smbb_clear_chg_done(chg);
+		regmap_update_bits(chg->regmap, chg->addr + SMBB_CHG_CTRL,
+				   CTRL_EN | CTRL_ON_BAT_FORCE, CTRL_ON_BAT_FORCE);
+		mod_delayed_work(system_wq, &chg->chg_gone_work, msecs_to_jiffies(1000));
+	}
 	power_supply_changed(chg->bat_psy);
 	power_supply_changed(chg->usb_psy);
 	if (!chg->dc_disabled)
@@ -456,6 +525,8 @@ static irqreturn_t smbb_chg_fast_handler(int irq, void *_data)
 	struct smbb_charger *chg = _data;
 
 	smbb_set_line_flag(chg, irq, STATUS_CHG_FAST);
+	if (chg->status & STATUS_CHG_FAST)
+		smbb_clear_chg_done(chg);
 	power_supply_changed(chg->bat_psy);
 
 	return IRQ_HANDLED;
@@ -466,6 +537,8 @@ static irqreturn_t smbb_chg_trkl_handler(int irq, void *_data)
 	struct smbb_charger *chg = _data;
 
 	smbb_set_line_flag(chg, irq, STATUS_CHG_TRKL);
+	if (chg->status & STATUS_CHG_TRKL)
+		smbb_clear_chg_done(chg);
 	power_supply_changed(chg->bat_psy);
 
 	return IRQ_HANDLED;
@@ -587,6 +660,36 @@ static int smbb_charger_writable_property(struct power_supply *psy,
 	return psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT;
 }
 
+/*
+ * The battery's open circuit voltage, estimated: the voltage minus the drop over its internal
+ * resistance by the current (positive charging), both averaged over a few conversions (the load
+ * is bursty)
+ */
+#define SMBB_OCV_SAMPLES	4
+static int smbb_battery_ocv(struct smbb_charger *chg, int *ocv_uv)
+{
+	s64 uv = 0, ua = 0;
+	int i, v, rc;
+
+	for (i = 0; i < SMBB_OCV_SAMPLES; i++) {
+		rc = iio_read_channel_processed(chg->vbat, &v);
+		if (rc < 0)
+			return rc;
+		uv += v;
+		if (chg->ibat && chg->bat_info->factory_internal_resistance_uohm > 0) {
+			rc = iio_read_channel_processed_scale(chg->ibat, &v, 1000);
+			if (rc < 0)
+				return rc;
+			ua += v;
+		}
+	}
+	uv = div_s64(uv, SMBB_OCV_SAMPLES);
+	ua = div_s64(ua, SMBB_OCV_SAMPLES);
+	*ocv_uv = uv - div_s64(ua * chg->bat_info->factory_internal_resistance_uohm, 1000000);
+
+	return 0;
+}
+
 static int smbb_battery_get_property(struct power_supply *psy,
 		enum power_supply_property psp,
 		union power_supply_propval *val)
@@ -649,6 +752,33 @@ static int smbb_battery_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN:
 		val->intval = 3000000; /* single-cell li-ion low end */
 		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+		/* the Qualcomm VADC's processed values are microvolts */
+		rc = iio_read_channel_processed(chg->vbat, &val->intval);
+		if (rc > 0)
+			rc = 0;
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_NOW:
+		/* positive charging, as the power supply ABI has it */
+		rc = iio_read_channel_processed_scale(chg->ibat, &val->intval, 1000);
+		if (rc > 0)
+			rc = 0;
+		break;
+	case POWER_SUPPLY_PROP_CAPACITY: {
+		int uv;
+
+		/*
+		 * An estimate from the open circuit voltage (no fuel gauge driver): the voltage minus
+		 * the drop over the battery's internal resistance by the measured current (charging
+		 * raises the voltage, a load lowers it), looked up in the battery's OCV table
+		 */
+		rc = smbb_battery_ocv(chg, &uv);
+		if (rc < 0)
+			break;
+		val->intval = power_supply_batinfo_ocv2cap(chg->bat_info, uv, 25);
+		rc = val->intval < 0 ? val->intval : 0;
+		break;
+	}
 	default:
 		rc = -EINVAL;
 		break;
@@ -741,10 +871,14 @@ static const struct reg_off_mask_default {
 	/* Stop USB enumeration timer */
 	{ SMBB_USB_ENUM_TIMER_STOP, ENUM_TIMER_STOP, ENUM_TIMER_STOP },
 
-#if 0 /* FIXME supposedly only to disable hardware ARB termination */
-	{ SMBB_USB_SEC_ACCESS, SEC_ACCESS_MAGIC },
+	/*
+	 * Detect the charger's removal while the buck runs (reverse boost): without it USBIN stays
+	 * valid after the cable is pulled (the buck keeps it up), no usb-valid or chg-gone interrupt
+	 * comes and the charger keeps "charging" (PM8226 on the Galaxy S III Neo; downstream's
+	 * qpnp-charger writes the same at probe)
+	 */
+	{ SMBB_USB_SEC_ACCESS, 0xff, SEC_ACCESS_MAGIC },
 	{ SMBB_USB_REV_BST, 0xff, REV_BST_CHG_GONE },
-#endif
 
 	/* Stop USB enumeration timer, again */
 	{ SMBB_USB_ENUM_TIMER_STOP, ENUM_TIMER_STOP, ENUM_TIMER_STOP },
@@ -828,6 +962,45 @@ static const struct regulator_ops smbb_chg_otg_ops = {
 	.is_enabled = smbb_chg_otg_is_enabled,
 };
 
+/*
+ * The USB input current limit for the source a USB switch (an extcon device, e.g. the Galaxy S III
+ * Neo's SM5502) reports: the USB specification's 500 mA from a standard port, 1 A from a charging
+ * downstream port (1.5 A allowed, a hub's shared supply may not have it), 1.5 A from a dedicated
+ * charger. Without a known source the limit stays at 500 mA.
+ */
+static void smbb_source_work(struct work_struct *work)
+{
+	struct smbb_charger *chg = container_of(work, struct smbb_charger, source_work);
+	unsigned int limit = 500000;
+	const char *what = "unknown";
+	int rc;
+
+	if (extcon_get_state(chg->source_edev, EXTCON_CHG_USB_DCP) > 0) {
+		limit = 1500000;
+		what = "dedicated charger";
+	} else if (extcon_get_state(chg->source_edev, EXTCON_CHG_USB_CDP) > 0) {
+		limit = 1000000;
+		what = "charging port";
+	} else if (extcon_get_state(chg->source_edev, EXTCON_CHG_USB_SDP) > 0) {
+		what = "standard port";
+	}
+
+	rc = smbb_charger_attr_write(chg, ATTR_USBIN_IMAX, limit);
+	if (rc)
+		dev_err(chg->dev, "failed to set the USB input limit: %d\n", rc);
+	else
+		dev_info(chg->dev, "USB input limit %u mA (%s)\n", limit / 1000, what);
+	power_supply_changed(chg->usb_psy);
+}
+
+static int smbb_source_notifier(struct notifier_block *nb, unsigned long event, void *ptr)
+{
+	struct smbb_charger *chg = container_of(nb, struct smbb_charger, source_nb);
+
+	schedule_work(&chg->source_work);
+	return NOTIFY_OK;
+}
+
 static int smbb_charger_probe(struct platform_device *pdev)
 {
 	struct power_supply_config bat_cfg = {};
@@ -856,6 +1029,14 @@ static int smbb_charger_probe(struct platform_device *pdev)
 		return rc;
 	}
 
+	/* optional: the USB switch telling the source's type (before anything is registered) */
+	if (of_property_present(pdev->dev.of_node, "extcon")) {
+		chg->source_edev = extcon_get_edev_by_phandle(&pdev->dev, 0);
+		if (IS_ERR(chg->source_edev))
+			return dev_err_probe(&pdev->dev, PTR_ERR(chg->source_edev),
+					     "failed to get the USB switch's extcon device\n");
+	}
+
 	rc = regmap_read(chg->regmap, chg->addr + SMBB_MISC_REV2, &chg->revision);
 	if (rc) {
 		dev_err(&pdev->dev, "unable to read revision\n");
@@ -879,14 +1060,55 @@ static int smbb_charger_probe(struct platform_device *pdev)
 		}
 	}
 
+	rc = devm_delayed_work_autocancel(&pdev->dev, &chg->chg_gone_work, smbb_chg_gone_work);
+	if (rc)
+		return rc;
+
+	/* optional: the battery voltage, and with a monitored battery's OCV table the capacity */
+	chg->vbat = devm_iio_channel_get(&pdev->dev, "vbat");
+	if (IS_ERR(chg->vbat)) {
+		rc = PTR_ERR(chg->vbat);
+		if (rc != -ENODEV)
+			return dev_err_probe(&pdev->dev, rc, "failed to get the vbat channel\n");
+		chg->vbat = NULL;
+	}
+
+	chg->ibat = devm_iio_channel_get(&pdev->dev, "ibat");
+	if (IS_ERR(chg->ibat)) {
+		rc = PTR_ERR(chg->ibat);
+		if (rc != -ENODEV)
+			return dev_err_probe(&pdev->dev, rc, "failed to get the ibat channel\n");
+		chg->ibat = NULL;
+	}
+
+	chg->bat_desc = bat_psy_desc;
+	memcpy(chg->bat_props, smbb_battery_properties, sizeof(smbb_battery_properties));
+	chg->bat_desc.properties = chg->bat_props;
+	chg->bat_desc.num_properties = ARRAY_SIZE(smbb_battery_properties);
+	if (chg->vbat) {
+		chg->bat_props[chg->bat_desc.num_properties++] = POWER_SUPPLY_PROP_VOLTAGE_NOW;
+		if (of_property_present(pdev->dev.of_node, "monitored-battery"))
+			chg->bat_props[chg->bat_desc.num_properties++] = POWER_SUPPLY_PROP_CAPACITY;
+	}
+	if (chg->ibat)
+		chg->bat_props[chg->bat_desc.num_properties++] = POWER_SUPPLY_PROP_CURRENT_NOW;
+
 	bat_cfg.drv_data = chg;
 	bat_cfg.fwnode = dev_fwnode(&pdev->dev);
 	chg->bat_psy = devm_power_supply_register(&pdev->dev,
-						  &bat_psy_desc,
+						  &chg->bat_desc,
 						  &bat_cfg);
 	if (IS_ERR(chg->bat_psy)) {
 		dev_err(&pdev->dev, "failed to register battery\n");
 		return PTR_ERR(chg->bat_psy);
+	}
+
+	if (chg->vbat && of_property_present(pdev->dev.of_node, "monitored-battery")) {
+		rc = power_supply_get_battery_info(chg->bat_psy, &chg->bat_info);
+		if (rc)
+			return dev_err_probe(&pdev->dev, rc, "failed to get the battery info\n");
+		if (!chg->bat_info->ocv_table_size[0])
+			return dev_err_probe(&pdev->dev, -EINVAL, "the battery has no OCV table\n");
 	}
 
 	usb_cfg.drv_data = chg;
@@ -940,6 +1162,7 @@ static int smbb_charger_probe(struct platform_device *pdev)
 		if (rc)
 			return rc;
 	}
+	WRITE_ONCE(chg->irqs_ready, true);
 
 	/*
 	 * otg regulator is used to control VBUS voltage direction
@@ -992,6 +1215,17 @@ static int smbb_charger_probe(struct platform_device *pdev)
 		}
 	}
 
+	if (chg->source_edev) {
+		INIT_WORK(&chg->source_work, smbb_source_work);
+		chg->source_nb.notifier_call = smbb_source_notifier;
+		rc = devm_extcon_register_notifier_all(&pdev->dev, chg->source_edev,
+						       &chg->source_nb);
+		if (rc)
+			return dev_err_probe(&pdev->dev, rc,
+					     "failed to register for the USB switch's events\n");
+		schedule_work(&chg->source_work);
+	}
+
 	platform_set_drvdata(pdev, chg);
 
 	return 0;
@@ -1003,6 +1237,8 @@ static void smbb_charger_remove(struct platform_device *pdev)
 
 	chg = platform_get_drvdata(pdev);
 
+	if (chg->source_edev)
+		cancel_work_sync(&chg->source_work);
 	regmap_update_bits(chg->regmap, chg->addr + SMBB_CHG_CTRL, CTRL_EN, 0);
 }
 

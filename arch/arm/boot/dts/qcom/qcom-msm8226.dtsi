@@ -226,6 +226,11 @@
 			status = "disabled";
 		};
 
+		wcnss_region: wcnss@d200000 {
+			reg = <0x0d200000 0xa00000>;
+			no-map;
+		};
+
 		adsp_region: adsp@dc00000 {
 			reg = <0x0dc00000 0x1900000>;
 			no-map;
@@ -284,6 +289,32 @@
 		};
 
 		modem_smp2p_in: slave-kernel {
+			qcom,entry-name = "slave-kernel";
+
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+	};
+
+	smp2p-wcnss {
+		compatible = "qcom,smp2p";
+		qcom,smem = <451>, <431>;
+
+		interrupt-parent = <&intc>;
+		interrupts = <GIC_SPI 143 IRQ_TYPE_EDGE_RISING>;
+
+		mboxes = <&apcs 18>;
+
+		qcom,local-pid = <0>;
+		qcom,remote-pid = <4>;
+
+		wcnss_smp2p_out: master-kernel {
+			qcom,entry-name = "master-kernel";
+
+			#qcom,smem-state-cells = <1>;
+		};
+
+		wcnss_smp2p_in: slave-kernel {
 			qcom,entry-name = "slave-kernel";
 
 			interrupt-controller;
@@ -733,6 +764,71 @@
 			clock-names = "core";
 		};
 
+		pronto: remoteproc@fb204000 {
+			compatible = "qcom,pronto-v2-pil", "qcom,pronto";
+			reg = <0xfb204000 0x2000>, <0xfb202000 0x1000>, <0xfb21b000 0x3000>;
+			reg-names = "ccu", "dxe", "pmu";
+
+			memory-region = <&wcnss_region>;
+
+			interrupts-extended = <&intc GIC_SPI 149 IRQ_TYPE_EDGE_RISING>,
+					      <&wcnss_smp2p_in 0 IRQ_TYPE_EDGE_RISING>,
+					      <&wcnss_smp2p_in 1 IRQ_TYPE_EDGE_RISING>,
+					      <&wcnss_smp2p_in 2 IRQ_TYPE_EDGE_RISING>,
+					      <&wcnss_smp2p_in 3 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "wdog", "fatal", "ready", "handover", "stop-ack";
+
+			power-domains = <&rpmpd MSM8226_VDDCX>;
+			power-domain-names = "cx";
+
+			qcom,smem-states = <&wcnss_smp2p_out 0>;
+			qcom,smem-state-names = "stop";
+
+			status = "disabled";
+
+			iris {
+				compatible = "qcom,wcn3660a";
+
+				clocks = <&rpmcc RPM_SMD_CXO_A1>;
+				clock-names = "xo";
+			};
+
+			smd-edge {
+				interrupts = <GIC_SPI 142 IRQ_TYPE_EDGE_RISING>;
+
+				mboxes = <&apcs 17>;
+				qcom,smd-edge = <6>;
+				qcom,remote-pid = <4>;
+
+				label = "pronto";
+
+				wcnss {
+					compatible = "qcom,wcnss";
+					qcom,smd-channels = "WCNSS_CTRL";
+					status = "disabled";
+
+					qcom,mmio = <&pronto>;
+
+					bluetooth {
+						compatible = "qcom,wcnss-bt";
+					};
+
+					wifi {
+						compatible = "qcom,wcnss-wlan";
+
+						interrupts = <GIC_SPI 145 IRQ_TYPE_EDGE_RISING>,
+							     <GIC_SPI 146 IRQ_TYPE_EDGE_RISING>;
+						interrupt-names = "tx", "rx";
+
+						qcom,smem-states = <&apps_smsm 10>,
+								   <&apps_smsm 9>;
+						qcom,smem-state-names = "tx-enable",
+									"tx-rings-empty";
+					};
+				};
+			};
+		};
+
 		sram@fc190000 {
 			compatible = "qcom,msm8226-rpm-stats";
 			reg = <0xfc190000 0x10000>;
@@ -1150,6 +1246,42 @@
 				      "dsi0pllbyte";
 		};
 
+		/*
+		 * The MDP's IOMMU (an SMMU v1; global registers at 0xfd928000 owned by TrustZone,
+		 * secure id 1), context bank 0 for the MDP (stream 0). Downstream: mdp_iommu in
+		 * msm-iommu-v1.dtsi. The secure context bank 1 (content protection) is left out.
+		 */
+		mdp_iommu: iommu@fd930000 {
+			compatible = "qcom,msm8226-iommu", "qcom,msm-iommu-v1";
+			ranges = <0 0xfd930000 0x2000>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			#iommu-cells = <1>;
+
+			/*
+			 * The MDP core clock as "tbu": the SMMU's TLB syncs need it (the MDP holds
+			 * the TLB); without it a sync while the MDP is runtime-suspended timed out
+			 * (5 s, at msm's first init during boot).
+			 */
+			clocks = <&mmcc MDSS_AHB_CLK>,
+				 <&mmcc MDSS_AXI_CLK>,
+				 <&mmcc MDSS_MDP_CLK>;
+			clock-names = "iface",
+				      "bus",
+				      "tbu";
+			power-domains = <&mmcc MDSS_GDSC>;
+
+			qcom,iommu-secure-id = <1>;
+
+			status = "disabled";
+
+			iommu-ctx@0 {
+				compatible = "qcom,msm-iommu-v1-ns";
+				reg = <0x0 0x1000>;
+				interrupts = <GIC_SPI 47 IRQ_TYPE_LEVEL_HIGH>;
+			};
+		};
+
 		mdss: display-subsystem@fd900000 {
 			compatible = "qcom,mdss";
 			reg = <0xfd900000 0x100>, <0xfd924000 0x1000>;
@@ -1179,6 +1311,8 @@
 				compatible = "qcom,msm8226-mdp5", "qcom,mdp5";
 				reg = <0xfd900100 0x22000>;
 				reg-names = "mdp_phys";
+
+				iommus = <&mdp_iommu 0>;
 
 				interrupt-parent = <&mdss>;
 				interrupts = <0>;
@@ -1302,6 +1436,28 @@
 				#address-cells = <1>;
 				#size-cells = <0>;
 			};
+		};
+
+		/*
+		 * The GPU's IOMMU (kgsl_iommu downstream): an SMMU v1 whose global registers the
+		 * kernel programs (no TrustZone secure id). Context banks at +0x8000: gfx3d_user
+		 * (stream 0), gfx3d_priv (1), gfx3d_spare (2).
+		 */
+		gpu_iommu: iommu@fdb10000 {
+			compatible = "qcom,msm8226-smmu-v1", "arm,smmu-v1";
+			reg = <0xfdb10000 0x10000>;
+			#global-interrupts = <1>;
+			interrupts = <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>;
+			#iommu-cells = <1>;
+			clocks = <&mmcc OXILICX_AHB_CLK>,
+				 <&mmcc OXILICX_AXI_CLK>,
+				 <&mmcc OXILI_GFX3D_CLK>;
+			clock-names = "iface", "bus", "core";
+			power-domains = <&mmcc OXILICX_GDSC>;
+			status = "disabled";
 		};
 
 		gpu: gpu@fdb00000 {
