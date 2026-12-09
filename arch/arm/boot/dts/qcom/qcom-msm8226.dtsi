@@ -1258,10 +1258,17 @@
 			#size-cells = <1>;
 			#iommu-cells = <1>;
 
+			/*
+			 * The MDP core clock as "tbu": the SMMU's TLB syncs need it (the MDP holds
+			 * the TLB); without it a sync while the MDP is runtime-suspended timed out
+			 * (5 s, at msm's first init during boot).
+			 */
 			clocks = <&mmcc MDSS_AHB_CLK>,
-				 <&mmcc MDSS_AXI_CLK>;
+				 <&mmcc MDSS_AXI_CLK>,
+				 <&mmcc MDSS_MDP_CLK>;
 			clock-names = "iface",
-				      "bus";
+				      "bus",
+				      "tbu";
 			power-domains = <&mmcc MDSS_GDSC>;
 
 			qcom,iommu-secure-id = <1>;

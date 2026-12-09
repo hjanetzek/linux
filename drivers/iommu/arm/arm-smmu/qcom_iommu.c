@@ -113,6 +113,24 @@ iommu_readq(struct qcom_iommu_ctx *ctx, unsigned reg)
 	return readq_relaxed(ctx->base + reg);
 }
 
+/*
+ * MSM8226 (v7s): TLB maintenance only while the SMMU is powered and clocked. Unpowered its TLB
+ * is empty anyway, and the context banks are programmed and invalidated again on resume; a
+ * sync issued meanwhile (msm maps buffers while the MDP is runtime-suspended) timed out (5 s).
+ */
+static bool qcom_iommu_tlb_get(struct qcom_iommu_domain *qcom_domain)
+{
+	if (!qcom_domain->iommu->v7s)
+		return true;
+	return pm_runtime_get_if_active(qcom_domain->iommu->dev) > 0;
+}
+
+static void qcom_iommu_tlb_put(struct qcom_iommu_domain *qcom_domain)
+{
+	if (qcom_domain->iommu->v7s)
+		pm_runtime_put(qcom_domain->iommu->dev);
+}
+
 static void qcom_iommu_tlb_sync(void *cookie)
 {
 	struct qcom_iommu_domain *qcom_domain = cookie;
@@ -138,12 +156,16 @@ static void qcom_iommu_tlb_inv_context(void *cookie)
 	struct iommu_fwspec *fwspec = qcom_domain->fwspec;
 	unsigned i;
 
+	if (!qcom_iommu_tlb_get(qcom_domain))
+		return;
+
 	for (i = 0; i < fwspec->num_ids; i++) {
 		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, fwspec->ids[i]);
 		iommu_writel(ctx, ARM_SMMU_CB_S1_TLBIASID, ctx->asid);
 	}
 
 	qcom_iommu_tlb_sync(cookie);
+	qcom_iommu_tlb_put(qcom_domain);
 }
 
 static void qcom_iommu_tlb_inv_range_nosync(unsigned long iova, size_t size,
@@ -184,15 +206,21 @@ static void qcom_iommu_tlb_inv_range_nosync(unsigned long iova, size_t size,
 static void qcom_iommu_tlb_flush_walk(unsigned long iova, size_t size,
 				      size_t granule, void *cookie)
 {
+	if (!qcom_iommu_tlb_get(cookie))
+		return;
 	qcom_iommu_tlb_inv_range_nosync(iova, size, granule, false, cookie);
 	qcom_iommu_tlb_sync(cookie);
+	qcom_iommu_tlb_put(cookie);
 }
 
 static void qcom_iommu_tlb_add_page(struct iommu_iotlb_gather *gather,
 				    unsigned long iova, size_t granule,
 				    void *cookie)
 {
+	if (!qcom_iommu_tlb_get(cookie))
+		return;
 	qcom_iommu_tlb_inv_range_nosync(iova, granule, granule, true, cookie);
+	qcom_iommu_tlb_put(cookie);
 }
 
 static const struct iommu_flush_ops qcom_flush_ops = {
@@ -964,6 +992,8 @@ static int __maybe_unused qcom_iommu_resume(struct device *dev)
 				continue;
 			qcom_iommu_ctx_program(ctx, qcom_iommu->v7s,
 					       &to_qcom_iommu_domain(ctx->domain)->pgtbl_cfg);
+			if (qcom_iommu->v7s)
+				iommu_writel(ctx, ARM_SMMU_CB_S1_TLBIASID, ctx->asid);
 		}
 	}
 
