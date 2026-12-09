@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2022 Broadcom Corporation
  */
+#include <linux/atomic.h>
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <core.h>
@@ -9,6 +10,7 @@
 #include <fwvid.h>
 #include <fwil.h>
 #include <fweh.h>
+#include <feature.h>
 
 #include "vops.h"
 #include "fwil_types.h"
@@ -22,6 +24,8 @@
 
 #define MGMT_AUTH_FRAME_DWELL_TIME	4000
 #define MGMT_AUTH_FRAME_WAIT_TIME	(MGMT_AUTH_FRAME_DWELL_TIME + 100)
+
+static atomic_t brcmf_cyw_mgmt_tx_id = ATOMIC_INIT(0);
 
 static int brcmf_cyw_set_sae_pwd(struct brcmf_if *ifp,
 				 struct cfg80211_crypto_settings *crypto)
@@ -156,7 +160,7 @@ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 
 	memcpy(&mf_params->da[0], &mgmt->da[0], ETH_ALEN);
 	memcpy(&mf_params->bssid[0], &mgmt->bssid[0], ETH_ALEN);
-	mf_params->packet_id = cpu_to_le32(*cookie);
+	mf_params->packet_id = cpu_to_le32(atomic_inc_return(&brcmf_cyw_mgmt_tx_id));
 	memcpy(mf_params->data, &buf[DOT11_MGMT_HDR_LEN],
 	       le16_to_cpu(mf_params->len));
 
@@ -233,10 +237,48 @@ brcmf_cyw_external_auth(struct wiphy *wiphy, struct net_device *dev,
 	return ret;
 }
 
-static void brcmf_cyw_get_cfg80211_ops(struct brcmf_pub *drvr)
+/* Check for a set-only iovar. A get returns BCME_UNSUPPORTED whether or not
+ * the iovar exists, so issue a zero-length set instead: firmware that knows
+ * the iovar rejects it as malformed, firmware that doesn't returns
+ * BCME_UNSUPPORTED.
+ */
+static bool brcmf_cyw_set_iovar_supported(struct brcmf_if *ifp, char *name)
 {
-	drvr->ops->mgmt_tx = brcmf_cyw_mgmt_tx;
-	drvr->ops->external_auth = brcmf_cyw_external_auth;
+	u8 dummy = 0;
+	int err;
+
+	/* we need to know the firmware error */
+	ifp->fwil_fwerr = true;
+	err = brcmf_fil_iovar_data_set(ifp, name, &dummy, 0);
+	ifp->fwil_fwerr = false;
+
+	return err != -BRCMF_FW_UNSUPPORTED;
+}
+
+static void brcmf_cyw_feat_attach(struct brcmf_if *ifp)
+{
+	struct brcmf_pub *drvr = ifp->drvr;
+
+	if (!(drvr->feat_flags & BIT(BRCMF_FEAT_SAE_EXT)))
+		return;
+
+	/* Some non-Infineon firmware sharing a chip ID with Infineon parts
+	 * (e.g. SYN43436s, BCM43430/1) advertises "extsae" but implements
+	 * external SAE using the assoc_mgr_cmd interface rather than the
+	 * mgmt_frame/auth_status iovars, so only use the latter if present.
+	 */
+	if (brcmf_cyw_set_iovar_supported(ifp, "mgmt_frame") &&
+	    brcmf_cyw_set_iovar_supported(ifp, "auth_status")) {
+		drvr->ops->mgmt_tx = brcmf_cyw_mgmt_tx;
+		drvr->ops->external_auth = brcmf_cyw_external_auth;
+	} else {
+		brcmf_dbg(INFO, "using generic external SAE support\n");
+		/* This firmware doesn't perform the 4-way handshake after an
+		 * external SAE authentication, so the in-firmware supplicant
+		 * must not be used - leave it to the host.
+		 */
+		drvr->feat_flags &= ~BIT(BRCMF_FEAT_FWSUP);
+	}
 }
 
 static s32
@@ -374,9 +416,9 @@ static void brcmf_cyw_register_event_handlers(struct brcmf_pub *drvr)
 }
 
 const struct brcmf_fwvid_ops brcmf_cyw_ops = {
+	.feat_attach = brcmf_cyw_feat_attach,
 	.set_sae_password = brcmf_cyw_set_sae_pwd,
 	.alloc_fweh_info = brcmf_cyw_alloc_fweh_info,
 	.activate_events = brcmf_cyw_activate_events,
-	.get_cfg80211_ops = brcmf_cyw_get_cfg80211_ops,
 	.register_event_handlers = brcmf_cyw_register_event_handlers,
 };
