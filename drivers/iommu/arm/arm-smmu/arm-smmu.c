@@ -1723,6 +1723,22 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	if (smmu->impl && smmu->impl->reset)
 		smmu->impl->reset(smmu);
 
+	/*
+	 * MSM8226's GPU SMMU: downstream's "bfb" settings (qcom,iommu-bfb-regs/-data of
+	 * &kgsl_iommu in msm8226-iommu.dtsi), implementation-defined TLB/prefetch configuration
+	 * the downstream kernel writes on every attach.
+	 */
+	if (of_device_is_compatible(smmu->dev->of_node, "qcom,msm8226-smmu-v1")) {
+		static const u32 bfb[][2] = {
+			{ 0x204c, 0x3 }, { 0x2050, 0x0 }, { 0x2514, 0x4 }, { 0x2540, 0x10 },
+			{ 0x256c, 0x0 }, { 0x20ac, 0x0 }, { 0x215c, 0x1 }, { 0x220c, 0x11 },
+			{ 0x2314, 0x0 }, { 0x2394, 0x1 }, { 0x2414, 0x41 }, { 0x2008, 0x0 },
+		};
+
+		for (i = 0; i < ARRAY_SIZE(bfb); i++)
+			writel_relaxed(bfb[i][1], smmu->base + bfb[i][0]);
+	}
+
 	/* Push the button */
 	arm_smmu_tlb_sync_global(smmu);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sCR0, reg);
