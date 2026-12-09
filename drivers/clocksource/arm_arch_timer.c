@@ -1193,9 +1193,16 @@ static int __init arch_timer_of_init(struct device_node *np)
 	 * we should use the physical timers instead.
 	 */
 	if (IS_ENABLED(CONFIG_ARM) &&
-	    of_property_read_bool(np, "arm,cpu-registers-not-fw-configured"))
+	    of_property_read_bool(np, "arm,cpu-registers-not-fw-configured")) {
 		arch_timer_uses_ppi = ARCH_TIMER_PHYS_SECURE_PPI;
-	else
+		/*
+		 * The ARM vDSO reads the virtual counter, whose offset (CNTVOFF)
+		 * the firmware didn't set either: it may differ between CPUs
+		 * (the Exynos 3470's S-Boot leaves it random per core), so no
+		 * vDSO fast path, the kernel reads the physical counter.
+		 */
+		vdso_default = VDSO_CLOCKMODE_NONE;
+	} else
 		arch_timer_uses_ppi = arch_timer_select_ppi();
 
 	if (!arch_timer_ppi[arch_timer_uses_ppi]) {

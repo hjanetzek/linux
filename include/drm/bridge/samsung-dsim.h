@@ -131,6 +131,9 @@ struct samsung_dsim {
 	const struct samsung_dsim_plat_data *plat_data;
 
 	void *priv;
+
+	/* suspend to idle kept the DSI master running (Exynos) */
+	bool s2idle_kept;
 };
 
 extern int samsung_dsim_probe(struct platform_device *pdev);

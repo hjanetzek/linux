@@ -6,6 +6,7 @@
  * Author: Chanwoo Choi <cw00.choi@samsung.com>
  */
 
+#include <linux/kminilte-bringup.h>
 #include <linux/err.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -131,6 +132,7 @@ static const unsigned int sm5502_extcon_cable[] = {
 	EXTCON_USB_HOST,
 	EXTCON_CHG_USB_SDP,
 	EXTCON_CHG_USB_DCP,
+	EXTCON_CHG_USB_CDP,
 	EXTCON_NONE,
 };
 
@@ -180,6 +182,7 @@ enum sm5502_muic_acc_type {
 							/* |Dev Type1|--ADC| */
 	SM5502_MUIC_ADC_GROUND_USB_OTG = 0x80,		/* |      100|00000| */
 	SM5502_MUIC_ADC_OPEN_USB = 0x5f,		/* |      010|11111| */
+	SM5502_MUIC_ADC_OPEN_USB_CDP = 0x7f,		/* |      011|11111| */
 	SM5502_MUIC_ADC_OPEN_TA = 0xdf,			/* |      110|11111| */
 	SM5502_MUIC_ADC_OPEN_USB_OTG = 0xff,		/* |      111|11111| */
 };
@@ -447,6 +450,9 @@ static unsigned int sm5502_muic_get_cable_type(struct sm5502_muic_info *info)
 		case SM5502_REG_DEV_TYPE1_USB_SDP_MASK:
 			cable_type = SM5502_MUIC_ADC_OPEN_USB;
 			break;
+		case SM5502_REG_DEV_TYPE1_USB_CHG_MASK:
+			cable_type = SM5502_MUIC_ADC_OPEN_USB_CDP;
+			break;
 		case SM5502_REG_DEV_TYPE1_DEDICATED_CHG_MASK:
 			cable_type = SM5502_MUIC_ADC_OPEN_TA;
 			break;
@@ -489,6 +495,11 @@ static int sm5502_muic_cable_handler(struct sm5502_muic_info *info,
 		con_sw	= DM_DP_SWITCH_USB;
 		vbus_sw	= VBUSIN_SWITCH_VBUSOUT_WITH_USB;
 		break;
+	case SM5502_MUIC_ADC_OPEN_USB_CDP:
+		id	= EXTCON_USB;
+		con_sw	= DM_DP_SWITCH_USB;
+		vbus_sw	= VBUSIN_SWITCH_VBUSOUT_WITH_USB;
+		break;
 	case SM5502_MUIC_ADC_OPEN_TA:
 		id	= EXTCON_CHG_USB_DCP;
 		con_sw	= DM_DP_SWITCH_OPEN;
@@ -513,8 +524,11 @@ static int sm5502_muic_cable_handler(struct sm5502_muic_info *info,
 
 	/* Change the state of external accessory */
 	extcon_set_state_sync(info->edev, id, attached);
-	if (id == EXTCON_USB)
+	if (cable_type == SM5502_MUIC_ADC_OPEN_USB)
 		extcon_set_state_sync(info->edev, EXTCON_CHG_USB_SDP,
+					attached);
+	else if (cable_type == SM5502_MUIC_ADC_OPEN_USB_CDP)
+		extcon_set_state_sync(info->edev, EXTCON_CHG_USB_CDP,
 					attached);
 
 	return 0;
@@ -677,6 +691,7 @@ static int sm5022_muic_i2c_probe(struct i2c_client *i2c)
 	struct device_node *np = i2c->dev.of_node;
 	struct sm5502_muic_info *info;
 	int i, ret, irq_flags;
+	kminilte_stripe(7, 0xff0000ff, false);	/* bring-up: blue, sm5502 */
 
 	if (!np)
 		return -EINVAL;

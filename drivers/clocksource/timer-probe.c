@@ -13,6 +13,8 @@ extern struct of_device_id __timer_of_table[];
 static const struct of_device_id __timer_of_table_sentinel
 	__used __section("__timer_of_table_end");
 
+u32 kminilte_timer_probe[4];	/* bring-up: matches, last ret, timers, done */
+
 void __init timer_probe(void)
 {
 	struct device_node *np;
@@ -27,7 +29,9 @@ void __init timer_probe(void)
 
 		init_func_ret = match->data;
 
+		kminilte_timer_probe[0]++;
 		ret = init_func_ret(np);
+		kminilte_timer_probe[1] = ret;
 		if (ret) {
 			if (ret != -EPROBE_DEFER)
 				pr_err("Failed to initialize '%pOF': %d\n", np,
@@ -36,6 +40,7 @@ void __init timer_probe(void)
 		}
 
 		timers++;
+		kminilte_timer_probe[2] = timers;
 	}
 
 	timers += acpi_probe_device_table(timer);

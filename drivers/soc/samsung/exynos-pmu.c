@@ -129,6 +129,9 @@ static const struct of_device_id exynos_pmu_of_device_ids[] = {
 		.compatible = "samsung,exynos3250-pmu",
 		.data = exynos_pmu_data_arm_ptr(exynos3250_pmu_data),
 	}, {
+		/* Exynos 3470: no PMU configuration data yet; the syscon regmap and exynos-clkout */
+		.compatible = "samsung,exynos3470-pmu",
+	}, {
 		.compatible = "samsung,exynos4210-pmu",
 		.data = exynos_pmu_data_arm_ptr(exynos4210_pmu_data),
 	}, {

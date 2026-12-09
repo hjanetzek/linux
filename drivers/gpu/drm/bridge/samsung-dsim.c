@@ -21,6 +21,7 @@
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/units.h>
+#include <linux/suspend.h>
 
 #include <video/mipi_display.h>
 
@@ -486,7 +487,7 @@ static const struct samsung_dsim_driver_data exynos3_dsi_driver_data = {
 	.main_vsa_offset = 22,
 	.reg_values = reg_values,
 	.pll_fin_min = 6,
-	.pll_fin_max = 12,
+	.pll_fin_max = 8,	/* PLL input 6-8 MHz: P 3, M 120 for 480 MHz, as downstream on the 3470 */
 	.m_min = 41,
 	.m_max = 125,
 	.min_freq = 500,
@@ -821,6 +822,15 @@ static unsigned long samsung_dsim_set_pll(struct samsung_dsim *dsi,
 	writel(driver_data->reg_values[PLL_TIMER],
 	       dsi->reg_base + driver_data->plltmr_reg);
 
+	/*
+	 * Exynos 3250/3470: the D-PHY's automatic frequency calibration on (code 3 for an 8-9 MHz
+	 * PLL input) and the PLL timer as downstream (exynos3470 s5p_mipi_dsi: DPHY_PLL_STABLE_TIME).
+	 */
+	if (driver_data == &exynos3_dsi_driver_data) {
+		writel(DSIM_AFC_EN | DSIM_AFC_CTL(3), dsi->reg_base + 0x54);	/* PHYACCHR */
+		writel(32000, dsi->reg_base + driver_data->plltmr_reg);
+	}
+
 	reg = DSIM_PLL_EN | DSIM_PLL(p, driver_data->pll_p_offset)
 			  | DSIM_PLL(m, driver_data->pll_m_offset)
 			  | DSIM_PLL(s, driver_data->pll_s_offset);
@@ -849,20 +859,34 @@ static unsigned long samsung_dsim_set_pll(struct samsung_dsim *dsi,
 	if (dsi->swap_dn_dp_data)
 		reg |= DSIM_PLL_DPDNSWAP_DAT;
 
+	if (driver_data == &exynos3_dsi_driver_data) {
+		/*
+		 * as downstream (s5p_mipi_dsi): P/M/S and band with the PLL off, the PLL_STABLE
+		 * interrupt cleared, then the PLL on. Written in one go (the PLL possibly still on
+		 * from the bootloader), the Galaxy S5 mini's PLL never locks.
+		 */
+		samsung_dsim_write(dsi, DSIM_PLLCTRL_REG, reg & ~DSIM_PLL_EN);
+		samsung_dsim_write(dsi, DSIM_INTSRC_REG, DSIM_INT_PLL_STABLE);
+		usleep_range(100, 200);
+	}
 	samsung_dsim_write(dsi, DSIM_PLLCTRL_REG, reg);
 
+	/* up to 30 ms (the Exynos 3470 locks in ~0.4 ms; 3000 back-to-back reads were ~1 ms) */
 	timeout = 3000;
 	do {
 		if (timeout-- == 0) {
 			dev_err(dsi->dev, "PLL failed to stabilize\n");
 			return 0;
 		}
+		udelay(10);
 		if (driver_data->has_legacy_status_reg)
 			reg = samsung_dsim_read(dsi, DSIM_STATUS_REG);
 		else
 			reg = samsung_dsim_read(dsi, DSIM_LINK_STATUS_REG);
 	} while ((reg & BIT(driver_data->pll_stable_bit)) == 0);
 
+	dev_dbg(dsi->dev, "PLL stable after %d us (fin %lu, fout %lu)\n",
+		(3000 - timeout) * 10, fin, fout);
 	dsi->hs_clock = fout;
 
 	return fout;
@@ -2292,10 +2316,39 @@ err_clk:
 	return ret;
 }
 
+/*
+ * Exynos: suspend to idle keeps the display pipeline running (exynos-drm
+ * doesn't disable it then), so the DSI master stays powered as well; a forced
+ * runtime suspend would stop it under the running FIMD.
+ */
+static int samsung_dsim_sys_suspend(struct device *dev)
+{
+	struct samsung_dsim *dsi = dev_get_drvdata(dev);
+
+	if (samsung_dsim_hw_is_exynos(dsi->plat_data->hw_type) &&
+	    pm_suspend_target_state == PM_SUSPEND_TO_IDLE) {
+		dsi->s2idle_kept = true;
+		return 0;
+	}
+
+	return pm_runtime_force_suspend(dev);
+}
+
+static int samsung_dsim_sys_resume(struct device *dev)
+{
+	struct samsung_dsim *dsi = dev_get_drvdata(dev);
+
+	if (dsi->s2idle_kept) {
+		dsi->s2idle_kept = false;
+		return 0;
+	}
+
+	return pm_runtime_force_resume(dev);
+}
+
 const struct dev_pm_ops samsung_dsim_pm_ops = {
 	RUNTIME_PM_OPS(samsung_dsim_suspend, samsung_dsim_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
-				pm_runtime_force_resume)
+	SYSTEM_SLEEP_PM_OPS(samsung_dsim_sys_suspend, samsung_dsim_sys_resume)
 };
 EXPORT_SYMBOL_GPL(samsung_dsim_pm_ops);
 

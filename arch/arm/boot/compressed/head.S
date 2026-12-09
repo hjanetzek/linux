@@ -27,6 +27,36 @@
  * 100% relocatable.  Any attempt to do so will result in a crash.
  * Please select one of the following when turning on debugging.
  */
+/*
+ * Galaxy S5 mini bring-up: paint stripe \n (rows 40n..40n+39) of the splash framebuffer at 0x9ec00000
+ * purple, as a checkpoint. Needs a stack; keeps r0-r4 and the condition flags. With the MMU on, the
+ * framebuffer is outside the RAM the decompressor maps cached, so the writes reach the display.
+ */
+		.macro	kminilte_mark, n, argb
+#ifdef CONFIG_DEBUG_KMINILTE_BRINGUP
+		stmfd	sp!, {r0 - r4, r12, lr}
+		mrs	r4, cpsr
+		movw	r12, #:lower16:(0x9ec00000 + \n * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + \n * 40 * 720 * 4)
+		movw	r1, #:lower16:\argb
+		movt	r1, #:upper16:\argb
+		bl	kminilte_paint
+		msr	cpsr_f, r4
+		ldmfd	sp!, {r0 - r4, r12, lr}
+#endif
+		.endm
+
+/* the same without a stack: clobbers r1-r3, r12, lr and the flags (keeps r0) */
+		.macro	kminilte_mark_nostack, n, argb
+#ifdef CONFIG_DEBUG_KMINILTE_BRINGUP
+		movw	r12, #:lower16:(0x9ec00000 + \n * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + \n * 40 * 720 * 4)
+		movw	r1, #:lower16:\argb
+		movt	r1, #:upper16:\argb
+		bl	kminilte_paint
+#endif
+		.endm
+
 #ifdef DEBUG
 
 #if defined(CONFIG_DEBUG_ICEDCC)
@@ -229,6 +259,70 @@ start:
 		mov	r7, r1			@ save architecture ID
 		mov	r8, r2			@ save atags pointer
 
+#ifdef CONFIG_DEBUG_KMINILTE_BRINGUP
+		/*
+		 * Galaxy S5 mini bring-up, the very first thing the zImage does (MMU and caches off):
+		 * arm the watchdog (~21 s, as in misc.c) and paint stripe 0 (rows 0-39) of the splash
+		 * framebuffer orange. r0-r3 are free here (r1/r2 saved in r7/r8).
+		 */
+		movw	r0, #:lower16:0x10038960	@ CLKGATE_IP_PERIR
+		movt	r0, #:upper16:0x10038960
+		ldr	r1, [r0]
+		orr	r1, r1, #(1 << 14)		@ the watchdog's clock
+		str	r1, [r0]
+		movw	r0, #:lower16:0x10060000	@ WTCON, WTDAT, WTCNT
+		movt	r0, #:upper16:0x10060000
+		mov	r1, #0
+		str	r1, [r0]
+		movw	r1, #0xffff
+		str	r1, [r0, #4]
+		str	r1, [r0, #8]
+		movw	r1, #0xff39			@ prescaler 256, /128, enable, reset
+		str	r1, [r0]
+		movw	r0, #:lower16:0x9ec00000	@ the splash framebuffer, stripe 0
+		movt	r0, #:upper16:0x9ec00000
+		movw	r1, #:lower16:0xffff8000	@ orange
+		movt	r1, #:upper16:0xffff8000
+		movw	r2, #(40 * 720)
+		mov	r3, #0
+2:		str	r1, [r0], #4
+		add	r3, r3, #1
+		cmp	r3, r2
+		bne	2b
+		/* control: the checkpoint mechanism itself (bl kminilte_paint, before the relocation) */
+		kminilte_mark_nostack 14, 0xff808080	@ grey
+		/* the CPU state the bootloader hands over, as bit rows from row 1040 (stripes 26-30) */
+		mov	r0, r9				@ CPSR at entry
+		movw	r12, #:lower16:(0x9ec00000 + 26 * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + 26 * 40 * 720 * 4)
+		bl	kminilte_bits
+		mrc	p15, 0, r0, c1, c0, 0		@ SCTLR
+		movw	r12, #:lower16:(0x9ec00000 + 27 * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + 27 * 40 * 720 * 4)
+		bl	kminilte_bits
+		mrc	p15, 0, r0, c3, c0, 0		@ DACR
+		movw	r12, #:lower16:(0x9ec00000 + 28 * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + 28 * 40 * 720 * 4)
+		bl	kminilte_bits
+		mrc	p15, 0, r0, c2, c0, 2		@ TTBCR
+		movw	r12, #:lower16:(0x9ec00000 + 29 * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + 29 * 40 * 720 * 4)
+		bl	kminilte_bits
+		mrc	p15, 0, r0, c2, c0, 0		@ TTBR0
+		movw	r12, #:lower16:(0x9ec00000 + 30 * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + 30 * 40 * 720 * 4)
+		bl	kminilte_bits
+		/* S-Boot left the MMU and the D-cache on: off, as the kernel expects */
+		mrc	p15, 0, r0, c1, c0, 0
+		tst	r0, #1
+		blne	kminilte_mmu_off
+		/* SCTLR afterwards, row 31 (rows 1240-1269): bit 0 must be 0 now */
+		mrc	p15, 0, r0, c1, c0, 0
+		movw	r12, #:lower16:(0x9ec00000 + 31 * 40 * 720 * 4)
+		movt	r12, #:upper16:(0x9ec00000 + 31 * 40 * 720 * 4)
+		bl	kminilte_bits
+#endif
+
 #ifndef CONFIG_CPU_V7M
 		/*
 		 * Booting from Angel - need to enter SVC mode and disable
@@ -307,6 +401,7 @@ not_angel:
 		mov	r1, r8
 		bl	fdt_check_mem_start
 1:
+		kminilte_mark_nostack 8, 0xff8000ff	@ purple
 #endif /* CONFIG_USE_OF */
 		/* Determine final kernel image address. */
 		add	r4, r0, #TEXT_OFFSET
@@ -325,14 +420,22 @@ not_angel:
 		ldrcc	r0, .Lheadroom
 		addcc	r0, r0, pc
 		cmpcc	r4, r0
+#ifdef CONFIG_DEBUG_KMINILTE_BRINGUP_NO_CACHE_ON
+		/* bring-up test: never turn on the MMU and caches (cache_on hangs?), as if it would overlap */
+		orr	r4, r4, #1		@ remember we skipped cache_on
+#else
 		orrcc	r4, r4, #1		@ remember we skipped cache_on
 		blcs	cache_on
+#endif
+		kminilte_mark_nostack 9, 0xffffffff	@ white
 
 restart:	adr	r0, LC1
 		ldr	sp, [r0]
 		ldr	r6, [r0, #4]
 		add	sp, sp, r0
 		add	r6, r6, r0
+		/* no stack yet: sp lies in the appended DTB (_edata + bss + stack), which a push would corrupt */
+		kminilte_mark_nostack 10, 0xffffff00	@ yellow
 
 		get_inflated_image_size	r9, r10, lr
 
@@ -400,6 +503,7 @@ restart:	adr	r0, LC1
 		mov	r1, r6
 		mov	r2, r5
 		bl	atags_to_fdt
+		kminilte_mark 11, 0xff00ff00	@ green
 
 		/*
 		 * If returned value is 1, there is no ATAG at the location
@@ -444,6 +548,7 @@ restart:	adr	r0, LC1
 		add	r10, r10, r5
 		add	sp, sp, r5
 dtb_check_done:
+		kminilte_mark 12, 0xff0000ff	@ blue
 #endif
 
 /*
@@ -539,6 +644,7 @@ dtb_check_done:
 		mov	pc, r0
 
 wont_overwrite:
+		kminilte_mark 13, 0xffff80c0	@ pink
 		adr	r0, LC0
 		ldmia	r0, {r1, r2, r3, r11, r12}
 		sub	r0, r0, r1		@ calculate the delta offset
@@ -1438,6 +1544,109 @@ __enter_kernel:
  ARM(		mov	pc, r4		)	@ call kernel
  M_CLASS(	add	r4, r4, #1	)	@ enter in Thumb mode for M class
  THUMB(		bx	r4		)	@ entry point is always ARM for A/R classes
+
+#ifdef CONFIG_DEBUG_KMINILTE_BRINGUP
+/*
+ * kminilte_mmu_off: Samsung's S-Boot (Exynos 3470) jumps to the kernel with the MMU, the D-cache and
+ * the alignment check on (SCTLR 0x00c5187f, its page table at 0x84110000, an identity mapping). Clean
+ * and invalidate the D-cache by set/way to the point of coherency (as v7_flush_dcache_all), then turn
+ * MMU, D-cache and alignment check off and invalidate TLBs and I-cache. No stack; keeps r7-r9;
+ * clobbers r0-r6, r10-r12. CP15 barriers (SCTLR.CP15BEN is set).
+ */
+kminilte_mmu_off:
+		mov	r0, #0
+		mcr	p15, 0, r0, c7, c10, 5		@ DMB
+		mrc	p15, 1, r0, c0, c0, 1		@ CLIDR
+		ands	r3, r0, #0x07000000		@ LoC
+		mov	r3, r3, lsr #23			@ LoC * 2
+		beq	5f
+		mov	r10, #0				@ cache level * 2
+1:		add	r2, r10, r10, lsr #1		@ level * 3
+		mov	r1, r0, lsr r2
+		and	r1, r1, #7			@ cache type at this level
+		cmp	r1, #2
+		blt	4f				@ no data cache
+		mcr	p15, 2, r10, c0, c0, 0		@ CSSELR
+		mcr	p15, 0, r10, c7, c5, 4		@ ISB
+		mrc	p15, 1, r1, c0, c0, 0		@ CCSIDR
+		and	r2, r1, #7
+		add	r2, r2, #4			@ log2(line length)
+		movw	r4, #0x3ff
+		ands	r4, r4, r1, lsr #3		@ maximum way number
+		clz	r5, r4				@ way position
+		movw	r6, #0x7fff
+		ands	r6, r6, r1, lsr #13		@ maximum set number
+2:		mov	r12, r4
+3:		orr	r11, r10, r12, lsl r5
+		orr	r11, r11, r6, lsl r2
+		mcr	p15, 0, r11, c7, c14, 2		@ DCCISW: clean and invalidate by set/way
+		subs	r12, r12, #1
+		bge	3b
+		subs	r6, r6, #1
+		bge	2b
+4:		add	r10, r10, #2
+		cmp	r3, r10
+		bgt	1b
+5:		mov	r10, #0
+		mcr	p15, 2, r10, c0, c0, 0		@ CSSELR level 0
+		mcr	p15, 0, r10, c7, c10, 4		@ DSB
+		mcr	p15, 0, r10, c7, c5, 4		@ ISB
+		mrc	p15, 0, r0, c1, c0, 0		@ SCTLR
+		bic	r0, r0, #(1 << 0) | (1 << 1) | (1 << 2)	@ M, A, C off
+		mcr	p15, 0, r0, c1, c0, 0
+		mcr	p15, 0, r10, c7, c5, 4		@ ISB
+		mcr	p15, 0, r10, c8, c7, 0		@ TLBIALL
+		mcr	p15, 0, r10, c7, c5, 0		@ ICIALLU
+		mcr	p15, 0, r10, c7, c10, 4		@ DSB
+		mcr	p15, 0, r10, c7, c5, 4		@ ISB
+		mov	pc, lr
+#endif
+
+#ifdef CONFIG_DEBUG_KMINILTE_BRINGUP
+/*
+ * kminilte_bits: the 32 bits of r0 as blocks, bit 31 first: 32 blocks of 22x30 px (2 px black gap,
+ * then 20 px white for 1 or dark grey for 0) from the framebuffer address r12 (720 px, 32 bpp).
+ * No stack; clobbers r1-r6, r10, r12.
+ */
+kminilte_bits:
+		mov	r6, #31			@ bit
+1:		mov	r1, #0xff000000		@ black gap
+		movw	r2, #:lower16:0xff303030	@ 0: dark grey
+		movt	r2, #:upper16:0xff303030
+		lsr	r3, r0, r6
+		tst	r3, #1
+		mvnne	r2, #0			@ 1: white
+		mov	r5, #0			@ row in the block
+2:		movw	r3, #(720 * 4)
+		mul	r4, r5, r3
+		add	r4, r4, r12		@ this row's start of the block
+		mov	r10, #0			@ x
+3:		cmp	r10, #2
+		strlo	r1, [r4], #4
+		strhs	r2, [r4], #4
+		add	r10, r10, #1
+		cmp	r10, #22
+		bne	3b
+		add	r5, r5, #1
+		cmp	r5, #30
+		bne	2b
+		add	r12, r12, #(22 * 4)	@ next block
+		subs	r6, r6, #1
+		bpl	1b
+		mov	pc, lr
+#endif
+
+#ifdef CONFIG_DEBUG_KMINILTE_BRINGUP
+/* kminilte_mark: paint 40 rows (720 px, 32 bpp) from r12 in r1's colour; clobbers r2, r3, r12 (inside the relocated code) */
+kminilte_paint:
+		movw	r2, #(40 * 720)
+		mov	r3, #0
+1:		str	r1, [r12], #4
+		add	r3, r3, #1
+		cmp	r3, r2
+		bne	1b
+		mov	pc, lr
+#endif
 
 reloc_code_end:
 

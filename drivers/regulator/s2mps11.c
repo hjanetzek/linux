@@ -23,6 +23,7 @@
 #include <linux/mfd/samsung/s2mps13.h>
 #include <linux/mfd/samsung/s2mps14.h>
 #include <linux/mfd/samsung/s2mps15.h>
+#include <linux/mfd/samsung/s2mpu01a.h>
 #include <linux/mfd/samsung/s2mpu02.h>
 #include <linux/mfd/samsung/s2mpu05.h>
 
@@ -2127,6 +2128,205 @@ static const struct regulator_desc s2mpu05_regulators[] = {
 	regulator_desc_s2mpu05_buck45(5),
 };
 
+/*
+ * S2MPU01A (Exynos 3470, Galaxy S5 mini). The control registers' mode field (bits 7:6) is 1 for
+ * "on while PWREN is high" (the bootloader leaves several LDOs so) and 3 for "on": both count as
+ * enabled, and enabling writes 3 only to a regulator that is off, so that the bootloader's modes
+ * stay as they are. BUCK1-4 (MIF, ARM, INT, G3D) go through the DVS table (below).
+ */
+static int s2mpu01a_is_enabled(struct regulator_dev *rdev)
+{
+	unsigned int val;
+	int ret;
+
+	ret = regmap_read(rdev->regmap, rdev->desc->enable_reg, &val);
+	if (ret)
+		return ret;
+
+	return !!(val & S2MPU01A_ENABLE_MASK);
+}
+
+static int s2mpu01a_enable(struct regulator_dev *rdev)
+{
+	int ret = s2mpu01a_is_enabled(rdev);
+
+	if (ret)
+		return ret < 0 ? ret : 0;
+
+	return regmap_update_bits(rdev->regmap, rdev->desc->enable_reg,
+				  S2MPU01A_ENABLE_MASK, S2MPU01A_ENABLE_ON);
+}
+
+static const struct regulator_ops s2mpu01a_ops = {
+	.list_voltage		= regulator_list_voltage_linear,
+	.map_voltage		= regulator_map_voltage_linear,
+	.is_enabled		= s2mpu01a_is_enabled,
+	.enable			= s2mpu01a_enable,
+	.disable		= regulator_disable_regmap,
+	.get_voltage_sel	= regulator_get_voltage_sel_regmap,
+	.set_voltage_sel	= regulator_set_voltage_sel_regmap,
+};
+
+/*
+ * BUCK1-4 through the DVS table, as downstream: 4 x 8 entries, addressed by DVS_PTR (bits 4:3 the
+ * buck, 2:0 the entry), data in DVS_DATA; DVS_SEL = 1 makes the PMIC use the table instead of
+ * BxCTRL2. Downstream writes entry 1 only; S-Boot leaves entries 1-7 of BUCK2-4 at 1.0 V and
+ * entry 0 at 1.1 V. Which entry the PMIC uses isn't documented, so every write goes to all eight,
+ * and reads take entry 1.
+ */
+static DEFINE_MUTEX(s2mpu01a_dvs_lock);
+
+static int s2mpu01a_dvs_write(struct regmap *map, unsigned int buck, unsigned int sel)
+{
+	unsigned int e;
+	int ret;
+
+	for (e = 0; e < 8; e++) {
+		ret = regmap_write(map, S2MPU01A_REG_DVS_PTR, (buck << 3) | e);
+		if (!ret)
+			ret = regmap_write(map, S2MPU01A_REG_DVS_DATA, sel);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+static int s2mpu01a_dvs_get_voltage_sel(struct regulator_dev *rdev)
+{
+	unsigned int buck = rdev_get_id(rdev) - S2MPU01A_BUCK1, val;
+	int ret;
+
+	mutex_lock(&s2mpu01a_dvs_lock);
+	ret = regmap_write(rdev->regmap, S2MPU01A_REG_DVS_PTR, (buck << 3) | 1);
+	if (!ret)
+		ret = regmap_read(rdev->regmap, S2MPU01A_REG_DVS_DATA, &val);
+	mutex_unlock(&s2mpu01a_dvs_lock);
+
+	return ret ? ret : val & S2MPU01A_BUCK_VSEL_MASK;
+}
+
+static int s2mpu01a_dvs_set_voltage_sel(struct regulator_dev *rdev, unsigned int sel)
+{
+	int ret;
+
+	mutex_lock(&s2mpu01a_dvs_lock);
+	ret = s2mpu01a_dvs_write(rdev->regmap, rdev_get_id(rdev) - S2MPU01A_BUCK1, sel);
+	mutex_unlock(&s2mpu01a_dvs_lock);
+
+	return ret;
+}
+
+/* table mode with each buck's current voltage (BxCTRL2) in all its entries: nothing changes */
+static int s2mpu01a_dvs_init(struct device *dev, struct regmap *map)
+{
+	unsigned int buck, val, sel;
+	int ret;
+
+	ret = regmap_read(map, S2MPU01A_REG_DVS_SEL, &sel);
+	if (ret)
+		return ret;
+	for (buck = 0; buck < 4; buck++) {
+		ret = regmap_read(map, S2MPU01A_REG_B1CTRL2 + buck * 2, &val);
+		if (!ret)
+			ret = s2mpu01a_dvs_write(map, buck, val);
+		if (ret)
+			return ret;
+		dev_info(dev, "BUCK%u: DVS entries set to 0x%02x (DVS_SEL was %u)\n", buck + 1, val, sel);
+	}
+
+	return regmap_write(map, S2MPU01A_REG_DVS_SEL, 1);
+}
+
+static const struct regulator_ops s2mpu01a_buck_dvs_ops = {
+	.list_voltage		= regulator_list_voltage_linear,
+	.map_voltage		= regulator_map_voltage_linear,
+	.is_enabled		= s2mpu01a_is_enabled,
+	.get_voltage_sel	= s2mpu01a_dvs_get_voltage_sel,
+	.set_voltage_sel	= s2mpu01a_dvs_set_voltage_sel,
+	.set_voltage_time_sel	= regulator_set_voltage_time_sel,
+};
+
+#define regulator_desc_s2mpu01a_ldo(num, reg, step) {		\
+	.name		= "LDO"#num,				\
+	.id		= S2MPU01A_LDO##num,			\
+	.of_match	= of_match_ptr("LDO"#num),		\
+	.regulators_node = of_match_ptr("regulators"),		\
+	.ops		= &s2mpu01a_ops,			\
+	.type		= REGULATOR_VOLTAGE,			\
+	.owner		= THIS_MODULE,				\
+	.min_uV		= S2MPU01A_LDO_MIN_800MV,		\
+	.uV_step	= step,					\
+	.n_voltages	= S2MPU01A_LDO_N_VOLTAGES,		\
+	.vsel_reg	= reg,					\
+	.vsel_mask	= S2MPU01A_LDO_VSEL_MASK,		\
+	.enable_reg	= reg,					\
+	.enable_mask	= S2MPU01A_ENABLE_MASK			\
+}
+/* LDO1-9 at L1CTRL.., LDO23-42 at L23CTRL.. */
+#define s2mpu01a_ldo_lo(num, step) \
+	regulator_desc_s2mpu01a_ldo(num, S2MPU01A_REG_L1CTRL + (num) - 1, step)
+#define s2mpu01a_ldo_hi(num, step) \
+	regulator_desc_s2mpu01a_ldo(num, S2MPU01A_REG_L23CTRL + (num) - 23, step)
+
+#define regulator_desc_s2mpu01a_buck(num, ops_, min, step) {	\
+	.name		= "BUCK"#num,				\
+	.ramp_delay	= 12000,				\
+	.id		= S2MPU01A_BUCK##num,			\
+	.of_match	= of_match_ptr("BUCK"#num),		\
+	.regulators_node = of_match_ptr("regulators"),		\
+	.ops		= &ops_,				\
+	.type		= REGULATOR_VOLTAGE,			\
+	.owner		= THIS_MODULE,				\
+	.min_uV		= min,					\
+	.uV_step	= step,					\
+	.n_voltages	= S2MPU01A_BUCK_N_VOLTAGES,		\
+	.vsel_reg	= S2MPU01A_REG_B1CTRL2 + ((num) - 1) * 2, \
+	.vsel_mask	= S2MPU01A_BUCK_VSEL_MASK,		\
+	.enable_reg	= S2MPU01A_REG_B1CTRL1 + ((num) - 1) * 2, \
+	.enable_mask	= S2MPU01A_ENABLE_MASK			\
+}
+
+static const struct regulator_desc s2mpu01a_regulators[] = {
+	s2mpu01a_ldo_lo(1, S2MPU01A_LDO_STEP_25MV),
+	s2mpu01a_ldo_lo(2, S2MPU01A_LDO_STEP_25MV),
+	s2mpu01a_ldo_lo(3, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_lo(4, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_lo(5, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_lo(6, S2MPU01A_LDO_STEP_25MV),
+	s2mpu01a_ldo_lo(7, S2MPU01A_LDO_STEP_25MV),
+	s2mpu01a_ldo_lo(8, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_lo(9, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(23, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(24, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(25, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(26, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(27, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(28, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(29, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(30, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(31, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(32, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(33, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(34, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(35, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(36, S2MPU01A_LDO_STEP_25MV),
+	s2mpu01a_ldo_hi(37, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(38, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(39, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(40, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(41, S2MPU01A_LDO_STEP_50MV),
+	s2mpu01a_ldo_hi(42, S2MPU01A_LDO_STEP_50MV),
+	regulator_desc_s2mpu01a_buck(1, s2mpu01a_buck_dvs_ops, S2MPU01A_BUCK_MIN_600MV, S2MPU01A_BUCK_STEP_6_25MV),
+	regulator_desc_s2mpu01a_buck(2, s2mpu01a_buck_dvs_ops, S2MPU01A_BUCK_MIN_600MV, S2MPU01A_BUCK_STEP_6_25MV),
+	regulator_desc_s2mpu01a_buck(3, s2mpu01a_buck_dvs_ops, S2MPU01A_BUCK_MIN_600MV, S2MPU01A_BUCK_STEP_6_25MV),
+	regulator_desc_s2mpu01a_buck(4, s2mpu01a_buck_dvs_ops, S2MPU01A_BUCK_MIN_600MV, S2MPU01A_BUCK_STEP_6_25MV),
+	regulator_desc_s2mpu01a_buck(5, s2mpu01a_ops, S2MPU01A_BUCK_MIN_600MV, S2MPU01A_BUCK_STEP_6_25MV),
+	regulator_desc_s2mpu01a_buck(6, s2mpu01a_ops, S2MPU01A_BUCK_MIN_600MV, S2MPU01A_BUCK_STEP_6_25MV),
+	regulator_desc_s2mpu01a_buck(7, s2mpu01a_ops, S2MPU01A_BUCK_MIN_750MV, S2MPU01A_BUCK_STEP_12_5MV),
+	regulator_desc_s2mpu01a_buck(8, s2mpu01a_ops, S2MPU01A_BUCK_MIN_750MV, S2MPU01A_BUCK_STEP_12_5MV),
+};
+
 static int s2mps11_handle_ext_control(struct s2mps11_info *s2mps11,
 				      struct regulator_dev *rdev)
 {
@@ -2207,6 +2407,11 @@ static int s2mps11_pmic_probe(struct platform_device *pdev)
 		regulators = s2mps15_regulators;
 		BUILD_BUG_ON(ARRAY_SIZE(s2mps15_regulators) > S2MPS_REGULATOR_MAX);
 		break;
+	case S2MPU01A:
+		rdev_num = ARRAY_SIZE(s2mpu01a_regulators);
+		regulators = s2mpu01a_regulators;
+		BUILD_BUG_ON(S2MPS_REGULATOR_MAX < ARRAY_SIZE(s2mpu01a_regulators));
+		break;
 	case S2MPU02:
 		rdev_num = ARRAY_SIZE(s2mpu02_regulators);
 		regulators = s2mpu02_regulators;
@@ -2237,6 +2442,12 @@ static int s2mps11_pmic_probe(struct platform_device *pdev)
 	device_set_of_node_from_dev(&pdev->dev, pdev->dev.parent);
 
 	platform_set_drvdata(pdev, s2mps11);
+
+	if (s2mps11->dev_type == S2MPU01A) {
+		ret = s2mpu01a_dvs_init(&pdev->dev, iodev->regmap_pmic);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret, "DVS init failed\n");
+	}
 
 	config.dev = &pdev->dev;
 	config.regmap = iodev->regmap_pmic;
@@ -2272,6 +2483,7 @@ static const struct platform_device_id s2mps11_pmic_id[] = {
 	{ .name = "s2mps13-regulator", .driver_data = S2MPS13X },
 	{ .name = "s2mps14-regulator", .driver_data = S2MPS14X },
 	{ .name = "s2mps15-regulator", .driver_data = S2MPS15X },
+	{ .name = "s2mpu01a-regulator", .driver_data = S2MPU01A },
 	{ .name = "s2mpu02-regulator", .driver_data = S2MPU02 },
 	{ .name = "s2mpu05-regulator", .driver_data = S2MPU05 },
 	{ }

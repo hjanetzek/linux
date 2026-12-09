@@ -548,6 +548,8 @@ static int cyttsp5_hid_output_get_sysinfo(struct cyttsp5 *ts)
 	cmd[3] = 0x0; /* Reserved */
 	cmd[4] = HID_OUTPUT_GET_SYSINFO;
 
+	/* a response or reset sentinel left from before mustn't complete this command */
+	reinit_completion(&ts->cmd_done);
 	rc = cyttsp5_write(ts, HID_OUTPUT_REG, cmd,
 			   HID_OUTPUT_GET_SYSINFO_SIZE);
 	if (rc) {
@@ -582,6 +584,8 @@ static int cyttsp5_power_control(struct cyttsp5 *ts, bool on)
 	SET_CMD_REPORT_ID(cmd[0], state);
 	SET_CMD_OPCODE(cmd[1], HID_CMD_SET_POWER);
 
+	/* a response or reset sentinel left from before mustn't complete this command */
+	reinit_completion(&ts->cmd_done);
 	rc = cyttsp5_write(ts, HID_COMMAND_REG, cmd, sizeof(cmd));
 	if (rc) {
 		dev_err(ts->dev, "Failed to write power command %d", rc);
@@ -622,6 +626,8 @@ static int cyttsp5_hid_output_bl_launch_app(struct cyttsp5 *ts)
 	put_unaligned_le16(crc, &cmd[8]);
 	cmd[10] = HID_OUTPUT_BL_EOP;
 
+	/* a response or reset sentinel left from before mustn't complete this command */
+	reinit_completion(&ts->cmd_done);
 	rc = cyttsp5_write(ts, HID_OUTPUT_REG, cmd,
 			   HID_OUTPUT_BL_LAUNCH_APP_SIZE);
 	if (rc) {
@@ -652,6 +658,8 @@ static int cyttsp5_get_hid_descriptor(struct cyttsp5 *ts,
 	struct device *dev = ts->dev;
 	int rc;
 
+	/* a response or reset sentinel left from before mustn't complete this command */
+	reinit_completion(&ts->cmd_done);
 	rc = cyttsp5_write(ts, HID_DESC_REG, NULL, 0);
 	if (rc) {
 		dev_err(dev, "Failed to get HID descriptor, rc=%d\n", rc);
@@ -876,6 +884,22 @@ static int cyttsp5_probe(struct device *dev, struct regmap *regmap, int irq,
 		error = PTR_ERR(ts->reset_gpio);
 		dev_err(dev, "Failed to request reset gpio, error %d\n", error);
 		return error;
+	}
+
+	/*
+	 * Without a reset line the controller may still run its application,
+	 * launched by the bootloader with the supplies left on: then it doesn't
+	 * answer the bootloader's "launch application" command. Power it off
+	 * and on for a power-on reset.
+	 */
+	if (!ts->reset_gpio) {
+		regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
+		msleep(100);
+		error = regulator_bulk_enable(ARRAY_SIZE(ts->supplies), ts->supplies);
+		if (error) {
+			dev_err(ts->dev, "Error enabling regulators: %d\n", error);
+			return error;
+		}
 	}
 
 	fsleep(10); /* Ensure long-enough reset pulse (minimum 10us). */

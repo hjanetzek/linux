@@ -14,6 +14,7 @@
  * systems with no controllable regulators.
  */
 
+#include <linux/kminilte-bringup.h>
 #include <linux/err.h>
 #include <linux/mutex.h>
 #include <linux/module.h>
@@ -225,6 +226,7 @@ static int reg_fixed_voltage_probe(struct platform_device *pdev)
 	struct regulator_config cfg = { };
 	enum gpiod_flags gflags;
 	int ret;
+	kminilte_stripe(7, 0xffffff00, false);	/* bring-up: yellow, regulator-fixed */
 
 	if (!pdev->dev.of_node && strcmp(pdev->name, "reg-fixed-voltage"))
 		return -ENODEV;

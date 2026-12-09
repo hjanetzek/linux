@@ -348,6 +348,8 @@ static int unflatten_dt_nodes(const void *blob,
  * Return: NULL on failure or the memory chunk containing the unflattened
  * device tree on success.
  */
+u32 kminilte_unfl[8];	/* bring-up: blob, magic, check, size1, mem, ret2, marker, calls */
+
 void *__unflatten_device_tree(const void *blob,
 			      struct device_node *dad,
 			      struct device_node **mynodes,
@@ -360,6 +362,8 @@ void *__unflatten_device_tree(const void *blob,
 
 	if (mynodes)
 		*mynodes = NULL;
+	kminilte_unfl[7]++;
+	kminilte_unfl[0] = (u32)(unsigned long)blob;
 
 	pr_debug(" -> unflatten_device_tree()\n");
 
@@ -373,6 +377,8 @@ void *__unflatten_device_tree(const void *blob,
 	pr_debug("size: %08x\n", fdt_totalsize(blob));
 	pr_debug("version: %08x\n", fdt_version(blob));
 
+	kminilte_unfl[1] = fdt_magic(blob);
+	kminilte_unfl[2] = fdt_check_header(blob);
 	if (fdt_check_header(blob)) {
 		pr_err("Invalid device tree blob header\n");
 		return NULL;
@@ -380,6 +386,7 @@ void *__unflatten_device_tree(const void *blob,
 
 	/* First pass, scan for size */
 	size = unflatten_dt_nodes(blob, NULL, dad, NULL);
+	kminilte_unfl[3] = size;
 	if (size <= 0)
 		return NULL;
 
@@ -388,6 +395,7 @@ void *__unflatten_device_tree(const void *blob,
 
 	/* Allocate memory for the expanded device tree */
 	mem = dt_alloc(size + 4, __alignof__(struct device_node));
+	kminilte_unfl[4] = mem ? (u32)virt_to_phys(mem) : 0;
 	if (!mem)
 		return NULL;
 
@@ -397,6 +405,8 @@ void *__unflatten_device_tree(const void *blob,
 
 	/* Second pass, do actual unflattening */
 	ret = unflatten_dt_nodes(blob, mem, dad, mynodes);
+	kminilte_unfl[5] = ret;
+	kminilte_unfl[6] = be32_to_cpup(mem + size);
 
 	if (be32_to_cpup(mem + size) != 0xdeadbeef)
 		pr_warn("End of tree marker overwritten: %08x\n",

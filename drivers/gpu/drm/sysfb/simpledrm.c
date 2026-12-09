@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
+#include <linux/kminilte-bringup.h>
 #include <linux/aperture.h>
 #include <linux/clk.h>
 #include <linux/minmax.h>
@@ -926,6 +927,7 @@ static int simpledrm_probe(struct platform_device *pdev)
 	struct drm_sysfb_device *sysfb;
 	struct drm_device *dev;
 	int ret;
+	kminilte_stripe(7, 0xffff00ff, false);	/* bring-up: magenta, simpledrm */
 
 	sdev = simpledrm_device_create(&simpledrm_driver, pdev);
 	if (IS_ERR(sdev))

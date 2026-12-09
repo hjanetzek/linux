@@ -1,0 +1,1031 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Samsung Galaxy S5 mini (SM-G800F, kminilte), bring-up: one CPU, the bootloader's splash framebuffer
+ * as simple-framebuffer, the kernel log into the RAM the downstream kernel's persistent_ram uses
+ * (earlycon=ramcon,0xb0000000: TWRP with the downstream kernel shows it as /proc/last_kmsg).
+ * The bootloader (S-Boot) passes the memory and its command line as ATAGs (ARM_ATAG_DTB_COMPAT) and
+ * ignores the boot image's command line.
+ */
+
+/dts-v1/;
+#include "exynos3470.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/thermal/thermal.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	model = "Samsung Galaxy S5 mini (SM-G800F)";
+	compatible = "samsung,kminilte", "samsung,exynos3470", "samsung,exynos3";
+	chassis-type = "handset";
+
+	/* the bootloader's ATAG_MEM: 5x 256 MB from 0x80000000, 0x0fc00000 at 0xd0000000 */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x50000000>,
+		      <0xd0000000 0x0fc00000>;
+	};
+
+	chosen {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		bootargs = "earlycon=ramcon,0xb0000000 ignore_loglevel panic=10 deferred_probe_timeout=5 clk_ignore_unused pd_ignore_unused regulator_ignore_unused console=seclog console=tty0 fbcon=font:TER16x32 clocksource=arch_sys_counter";
+
+		/* the bootloader's splash (downstream s3cfb.bootloaderfb=0x9ec00000: 720x1280, 32 bpp) */
+		/* S-Boot's splash; off since exynos-drm drives the panel (it doesn't take simplefb over) */
+		framebuffer0: framebuffer@9ec00000 {
+			compatible = "simple-framebuffer";
+			status = "disabled";
+			reg = <0x9ec00000 (720 * 1280 * 4)>;
+			width = <720>;
+			height = <1280>;
+			stride = <(720 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	/*
+	 * vdd_arm per frequency for this chip: downstream's ASV table for its fused group 5 (its log:
+	 * "VDD_ARM ASV group is 5", CPUFREQ L1-L11). 400 and 1400 MHz need adaptive body bias settings
+	 * there (ABB 10 / 0, else 255 = bypass), which mainline doesn't do: left out for now.
+	 */
+	cpu0_opp_table: opp-table-cpu {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-500000000 {
+			opp-hz = /bits/ 64 <500000000>;
+			opp-microvolt = <862500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+			opp-microvolt = <900000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-700000000 {
+			opp-hz = /bits/ 64 <700000000>;
+			opp-microvolt = <937500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			opp-microvolt = <975000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-900000000 {
+			opp-hz = /bits/ 64 <900000000>;
+			opp-microvolt = <1012500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1000000000 {
+			opp-hz = /bits/ 64 <1000000000>;
+			opp-microvolt = <1050000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1100000000 {
+			opp-hz = /bits/ 64 <1100000000>;
+			opp-microvolt = <1087500>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1200000000 {
+			opp-hz = /bits/ 64 <1200000000>;
+			opp-microvolt = <1125000>;
+			clock-latency-ns = <160000>;
+		};
+		opp-1300000000 {
+			opp-hz = /bits/ 64 <1300000000>;
+			opp-microvolt = <1175000>;
+			clock-latency-ns = <160000>;
+		};
+
+		/* with the ARM body bias forward (ABB X060, the abb node below): rev2 ASV group 5 */
+		opp-1400000000 {
+			opp-hz = /bits/ 64 <1400000000>;
+			opp-microvolt = <1250000>;
+			clock-latency-ns = <160000>;
+		};
+	};
+
+	/* downstream's throttling (board-kmini-power.c): 95/100/105/110 C -> 1300/1200/1100/1000 MHz */
+	thermal-zones {
+		cpu_thermal: cpu-thermal {
+			thermal-sensors = <&tmu>;
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+
+			trips {
+				cpu_alert0: cpu-alert-0 {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+				cpu_alert1: cpu-alert-1 {
+					temperature = <100000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+				cpu_alert2: cpu-alert-2 {
+					temperature = <105000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+				cpu_alert3: cpu-alert-3 {
+					temperature = <110000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+				cpu_crit0: cpu-crit-0 {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				/* states: 0 1300 MHz, 1 1200, 2 1100, 3 1000, ... 8 500 */
+				map0 {
+					trip = <&cpu_alert0>;
+					cooling-device = <&cpu0 0 1>;
+				};
+				map1 {
+					trip = <&cpu_alert1>;
+					cooling-device = <&cpu0 1 2>;
+				};
+				map2 {
+					trip = <&cpu_alert2>;
+					cooling-device = <&cpu0 2 3>;
+				};
+				map3 {
+					trip = <&cpu_alert3>;
+					cooling-device = <&cpu0 3 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
+
+	/* the keys, as downstream board-kmini-input.c (power through the PMIC's ONOB line) */
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&key_power &key_home &key_volume &hall_int>;
+		pinctrl-names = "default";
+
+		key-power {
+			label = "Power";
+			gpios = <&gpx0 7 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_POWER>;
+			debounce-interval = <10>;
+			wakeup-source;
+		};
+
+		key-home {
+			label = "Home";
+			gpios = <&gpx0 1 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_HOMEPAGE>;
+			debounce-interval = <10>;
+			wakeup-source;
+		};
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&gpx1 4 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <10>;
+		};
+
+		key-volume-down {
+			label = "Volume Down";
+			gpios = <&gpx1 5 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <10>;
+		};
+
+		/* the flip cover's magnet (downstream GPIO_HALL_SENSOR_INT, low with the cover closed) */
+		switch-lid {
+			label = "Flip cover";
+			gpios = <&gpx0 2 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
+	/* the mic bias supplies (downstream GPIO_MAIN/SUB_MIC_BIAS_EN, GPM4(7)/(6)) */
+	main_mic_bias: regulator-main-mic-bias {
+		compatible = "regulator-fixed";
+		regulator-name = "MAIN_MICBIAS";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&gpm4 7 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	sub_mic_bias: regulator-sub-mic-bias {
+		compatible = "regulator-fixed";
+		regulator-name = "SUB_MICBIAS";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&gpm4 6 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	/* the sound card: I2S0 <-> WM1811 AIF1, routing as downstream universal222ap_wm1811.c */
+	sound {
+		compatible = "samsung,kminilte-audio", "samsung,midas-audio";
+		model = "Galaxy S5 mini";
+		mic-bias-supply = <&main_mic_bias>;
+		submic-bias-supply = <&sub_mic_bias>;
+		audio-routing = "HP", "HPOUT1L",
+				"HP", "HPOUT1R",
+				"SPK", "SPKOUTLN",
+				"SPK", "SPKOUTLP",
+				"SPK", "SPKOUTRN",
+				"SPK", "SPKOUTRP",
+				"RCV", "HPOUT2N",
+				"RCV", "HPOUT2P",
+				"LINE", "LINEOUT2N",
+				"LINE", "LINEOUT2P",
+				"IN2LN", "Main Mic",
+				"IN1LP", "Headset Mic",
+				"IN1LN", "Headset Mic",
+				"IN1RP", "Sub Mic",
+				"IN1RN", "Sub Mic",
+				/*
+				 * the codec's mic bias as a supply (mainline DAPM: sink, source; downstream
+				 * 3.4 had MICBIAS as the sink); the Main/Sub Mic GPIO bias regulators come
+				 * from the machine driver's routes
+				 */
+				"Main Mic", "MICBIAS1",
+				"Sub Mic", "MICBIAS1",
+				"Headset Mic", "MICBIAS2";
+
+		cpu {
+			sound-dai = <&i2s0 0>;
+		};
+
+		codec {
+			sound-dai = <&wm1811>;
+		};
+	};
+
+	/* the codec's fixed supplies (downstream board-kmini-audio.c: always on, no GPIO); the 1.8 V
+	 * also as the sensors' I/O supply */
+	vdd_1v8_codec: regulator-codec-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "VDD_1.8V";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	dc_5v_codec: regulator-codec-5v {
+		compatible = "regulator-fixed";
+		regulator-name = "DC_5V";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+	};
+
+	vdd_3v3_codec: regulator-codec-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "VDD_3.3V";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	/* the eMMC's power switch (downstream MMC_PWR_EN, GPK0(2)) */
+	vmmc_emmc: regulator-emmc {
+		compatible = "regulator-fixed";
+		regulator-name = "emmc_vdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&gpk0 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	/* the USB switch (SM5502 MUIC) on bit-banged I2C, as downstream (i2c-gpio 17) */
+	i2c-muic {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpc1 2 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpc1 1 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		muic: usb-switch@25 {
+			compatible = "siliconmitus,sm5502-muic";
+			reg = <0x25>;
+			interrupt-parent = <&gpx3>;
+			interrupts = <3 IRQ_TYPE_EDGE_FALLING>;
+
+			usb_con: connector {
+				compatible = "usb-b-connector";
+				label = "micro-USB";
+				type = "micro";
+			};
+		};
+	};
+
+	/* the RT5033's fuel gauge on bit-banged I2C, as downstream (i2c-gpio 15, FG_SDA/FG_SCL) */
+	i2c-fuel-gauge {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpf0 7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpf1 5 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <10>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		fuel-gauge@35 {
+			compatible = "richtek,rt5033-battery";
+			reg = <0x35>;
+			interrupt-parent = <&gpx2>;
+			interrupts = <3 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-0 = <&fuel_alert>;
+			pinctrl-names = "default";
+			power-supplies = <&charger>;
+		};
+	};
+
+	/*
+	 * EB-BG800BBE, 2100 mAh. Downstream: 1500 mA from a charger (500 mA from USB), 150 mA
+	 * termination, 4.39 V float voltage: here the RT5033's 25 mV step below (4.375 V)
+	 */
+	battery: battery {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <2100000>;
+		constant-charge-current-max-microamp = <1500000>;
+		charge-term-current-microamp = <150000>;
+		constant-charge-voltage-max-microvolt = <4375000>;
+		precharge-current-microamp = <450000>;
+		precharge-upper-limit-microvolt = <3500000>;
+	};
+
+	/*
+	 * The ARM cores' adaptive body bias (PMU ABB_ARM): downstream's rev2 table for ASV
+	 * group 5: X060 (code 0) from 1400 MHz on, bypass (255) below
+	 */
+	abb-arm {
+		compatible = "samsung,exynos3470-abb-arm";
+		samsung,pmu-syscon = <&pmu_system_controller>;
+		samsung,abb-arm-codes = <0 255>, <1400000 0>;
+	};
+
+	/* the vibrator: a DC motor switched by MOTOR_EN (downstream dc_motor, board rev >= 2) */
+	vibrator {
+		compatible = "gpio-vibrator";
+		enable-gpios = <&gpm3 2 GPIO_ACTIVE_HIGH>;
+	};
+
+	/*
+	 * Light and proximity: Capella CM36686 at 0x60 on bit-banged I2C (downstream i2c-gpio 29,
+	 * PROX_HRM_SDA/SCL, shared with the heart-rate sensor ADPD142 at 0x64, no mainline driver),
+	 * interrupt PROXI_INT GPX2(7)
+	 */
+	i2c-sensors {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpf2 1 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpf2 2 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		light-sensor@60 {
+			compatible = "capella,cm36686";
+			reg = <0x60>;
+			interrupt-parent = <&gpx2>;
+			interrupts = <7 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-0 = <&proxi_int>;
+			pinctrl-names = "default";
+			vdd-supply = <&ldo35_reg>;
+			vio-supply = <&vdd_1v8_codec>;
+			vled-supply = <&ldo34_reg>;
+		};
+	};
+
+	/* the touch keys' controller power (downstream TOUCH_KEY_EN, board rev >= 6) */
+	tk_vcc: regulator-touchkey {
+		compatible = "regulator-fixed";
+		regulator-name = "touchkey_en";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&gpf0 6 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <50000>;
+	};
+
+	/*
+	 * The touch keys (menu, back) and their LEDs: an ABOV controller at 0x20 on bit-banged I2C
+	 * (downstream abov_touchkey, i2c-gpio 9), interrupt GPX0(5). Its protocol is the S III's
+	 * (midas variant of tm2-touchkey: key status in register 0, bit 3 release, LED commands
+	 * 0x10/0x20)
+	 */
+	i2c-touchkey {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpm3 0 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpm2 4 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		touchkey@20 {
+			compatible = "cypress,midas-touchkey";
+			reg = <0x20>;
+			interrupt-parent = <&gpx0>;
+			interrupts = <5 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-0 = <&touchkey_int>;
+			pinctrl-names = "default";
+			vcc-supply = <&tk_vcc>;
+			vdd-supply = <&ldo33_reg>;
+			vddio-supply = <&ldo35_reg>;
+			linux,keycodes = <KEY_MENU KEY_BACK>;
+		};
+	};
+
+	wlan_pwrseq: wlan-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&gpf2 4 GPIO_ACTIVE_LOW>;
+		post-power-on-delay-ms = <200>;
+	};
+
+	/* the secure monitor (TrustZone, MobiCore): secondary cores boot through SYSRAM_NS */
+	firmware@206f000 {
+		compatible = "samsung,secure-firmware";
+		reg = <0x0206f000 0x1000>;
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* Samsung's sec_log (magic and index in the page below 0x86000000, the 2 MB ring): seclog */
+		seclog@85fff000 {
+			reg = <0x85fff000 0x201000>;
+			no-map;
+		};
+
+		framebuffer@9ec00000 {
+			reg = <0x9ec00000 0x400000>;
+			no-map;
+		};
+
+		/*
+		 * The downstream kernel's persistent_ram (ram_console): pstore's console zone at its start
+		 * (the same "DBGC" header), so TWRP with the downstream kernel shows our log as last_kmsg
+		 * after a warm reset. earlycon=ramcon writes the first moments there too.
+		 */
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0xb0000000 0x200000>;
+			console-size = <0x200000>;
+			record-size = <0>;
+			pmsg-size = <0>;
+			ftrace-size = <0>;
+			no-map;
+		};
+	};
+};
+
+&exynos_usbphy {
+	status = "okay";
+};
+
+/* USB networking (the initramfs' configfs gadget) */
+&hsotg {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+/* reboot and panic=: the PMU's SWRESET, as the downstream kernel resets (a warm reset: the RAM keeps the log) */
+&pmu_system_controller {
+	reboot: syscon-reboot {
+		compatible = "syscon-reboot";
+		offset = <0x400>;
+		mask = <0x1>;
+		value = <0x1>;
+	};
+
+	/* PS_HOLD low (PS_HOLD_CONTROL back to its reset value), as exynos-syscon-restart.dtsi */
+	poweroff: syscon-poweroff {
+		compatible = "syscon-poweroff";
+		offset = <0x330c>;
+		mask = <0x5200>;
+	};
+};
+
+/*
+ * the eMMC: 8 bit, as downstream: sclk_mmc0 800 MHz (MPLL), CIU divider 3 (200 MHz), CLKSEL
+ * sdr_timing 0x03020000 (drive 2, sample 0), ddr_timing 0x03030002 (drive 3, sample 2). The
+ * driver puts the first timing cell into the sample field, the second into drive.
+ */
+&mshc_0 {
+	pinctrl-0 = <&sd0_clk &sd0_cmd &sd0_bus1 &sd0_bus4 &sd0_bus8>;
+	pinctrl-names = "default";
+	vmmc-supply = <&vmmc_emmc>;
+	vqmmc-supply = <&ldo4_reg>;
+	assigned-clocks = <&cmu CLK_DIV_MMC0>, <&cmu CLK_DIV_MMC0_PRE>;
+	assigned-clock-rates = <800000000>, <800000000>;
+	bus-width = <8>;
+	non-removable;
+	cap-mmc-highspeed;
+	max-frequency = <52000000>;
+	samsung,dw-mshc-ciu-div = <3>;
+	samsung,dw-mshc-sdr-timing = <0 2>;
+	samsung,dw-mshc-ddr-timing = <2 3>;
+	status = "okay";
+};
+
+/*
+ * Wi-Fi: BCM4334 on SDIO, dw_mmc channel 1, 4 bit (downstream board-kmini-wlan.c): WLAN_EN
+ * GPF2(4) as the power sequence's reset, sdr_timing 0x03040000 (the eMMC's 0x03020000 is <0 2>),
+ * 50 MHz from a 200 MHz bus. The out-of-band host wake (GPX0(0) or EINT16) isn't used yet:
+ * in-band SDIO interrupts.
+ */
+&mshc_1 {
+	pinctrl-0 = <&wlan_sdio_clk &wlan_sdio_cmd &wlan_sdio_bus &wlan_sdio_nc>;
+	pinctrl-names = "default";
+	mmc-pwrseq = <&wlan_pwrseq>;
+	assigned-clocks = <&cmu CLK_DIV_MMC1>, <&cmu CLK_DIV_MMC1_PRE>;
+	assigned-clock-rates = <800000000>, <800000000>;
+	bus-width = <4>;
+	non-removable;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	max-frequency = <50000000>;
+	samsung,dw-mshc-ciu-div = <3>;
+	samsung,dw-mshc-sdr-timing = <0 4>;
+	samsung,dw-mshc-ddr-timing = <0 2>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	wifi@1 {
+		compatible = "brcm,bcm4334-fmac", "brcm,bcm4329-fmac";
+		reg = <1>;
+	};
+};
+
+/*
+ * The PMIC, S2MPU01A at 0x66 (downstream board-kmini-power.c), interrupt EINT6 (GPX0(6)) not used
+ * yet. First step: only the regulators the bootloader has on, always on and without voltage
+ * constraints, so that nothing is written; the names after downstream's (buck5-8, LDO1/3/40 have
+ * none there). Voltages as S-Boot leaves them: BUCK1-4 1.1 V, BUCK5 1.2 V, BUCK6 1.35 V, BUCK7 2.0 V,
+ * BUCK8 2.7 V; LDO4 (the eMMC's I/O) 2.8 V.
+ */
+&i2c_0 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <100000>;
+	status = "okay";
+
+	pmic@66 {
+		compatible = "samsung,s2mpu01a-pmic";
+		reg = <0x66>;
+
+		regulators {
+			buck1_reg: BUCK1 {
+				regulator-name = "vdd_mif";
+				regulator-always-on;
+			};
+
+			/* the ASV table's range (group 5: 850 mV at 400 MHz .. 1312.5 mV at 1500 MHz) */
+			buck2_reg: BUCK2 {
+				regulator-name = "vdd_arm";
+				regulator-min-microvolt = <850000>;
+				regulator-max-microvolt = <1312500>;
+				regulator-always-on;
+			};
+
+			buck3_reg: BUCK3 {
+				regulator-name = "vdd_int";
+				regulator-always-on;
+			};
+
+			buck4_reg: BUCK4 {
+				regulator-name = "vdd_g3d";
+				regulator-always-on;
+			};
+
+			buck5_reg: BUCK5 {
+				regulator-name = "vdd_buck5";
+				regulator-always-on;
+			};
+
+			buck6_reg: BUCK6 {
+				regulator-name = "vdd_buck6";
+				regulator-always-on;
+			};
+
+			buck7_reg: BUCK7 {
+				regulator-name = "vdd_buck7";
+				regulator-always-on;
+			};
+
+			buck8_reg: BUCK8 {
+				regulator-name = "vdd_buck8";
+				regulator-always-on;
+			};
+
+			ldo1_reg: LDO1 {
+				regulator-name = "vdd_ldo1";
+				regulator-always-on;
+			};
+
+			ldo2_reg: LDO2 {
+				regulator-name = "vdd_ldo2";
+				regulator-always-on;
+			};
+
+			ldo3_reg: LDO3 {
+				regulator-name = "vdd_ldo3";
+				regulator-always-on;
+			};
+
+			/* the eMMC's (and its pads') I/O supply: 1.8 V for DDR52/HS200, 3.3 V at power up */
+			ldo4_reg: LDO4 {
+				regulator-name = "vddq_mmc";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <3300000>;
+				regulator-always-on;
+			};
+
+			ldo5_reg: LDO5 {
+				regulator-name = "vdd_pll_1v8";
+				regulator-always-on;
+			};
+
+			ldo6_reg: LDO6 {
+				regulator-name = "vdd_pll_1v0";
+				regulator-always-on;
+			};
+
+			ldo7_reg: LDO7 {
+				regulator-name = "vdd_ldo7";
+				regulator-always-on;
+			};
+
+			ldo8_reg: LDO8 {
+				regulator-name = "vdd_ldo8";
+				regulator-always-on;
+			};
+
+			ldo9_reg: LDO9 {
+				regulator-name = "vdd_ldo9";
+				regulator-always-on;
+			};
+
+			ldo27_reg: LDO27 {
+				regulator-name = "gps_2v85";
+				regulator-always-on;
+			};
+
+			/* the panel's supply: on from S-Boot, switched by the panel driver (DPMS off: off) */
+			ldo29_reg: LDO29 {
+				regulator-name = "vlcd_3v0";
+				regulator-boot-on;
+			};
+
+			/* the panel's supply: on from S-Boot, switched by the panel driver (DPMS off: off) */
+			ldo30_reg: LDO30 {
+				regulator-name = "vlcd_1v8";
+				regulator-boot-on;
+			};
+
+			/* the touch controller's supplies (downstream vtsp_a3v3 / vdd_tsp_1v8), off from S-Boot */
+			ldo32_reg: LDO32 {
+				regulator-name = "vtsp_a3v3";
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
+			};
+
+			/*
+			 * The touch keys' LEDs (downstream key_led_3v3, fixed 3.3 V there): tm2-touchkey
+			 * dims them through the voltage
+			 */
+			ldo33_reg: LDO33 {
+				regulator-name = "key_led_3v3";
+				regulator-min-microvolt = <2500000>;
+				regulator-max-microvolt = <3300000>;
+			};
+
+			/* the proximity sensor's IR LED (downstream led_a_3v0) */
+			ldo34_reg: LDO34 {
+				regulator-name = "led_a_3v0";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+			};
+
+			/* the sensors' supply (downstream sensor_2v8: light, proximity, the touch keys' I/O) */
+			ldo35_reg: LDO35 {
+				regulator-name = "sensor_2v8";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			ldo37_reg: LDO37 {
+				regulator-name = "vdd_tsp_1v8";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+
+			ldo40_reg: LDO40 {
+				regulator-name = "vdd_ldo40";
+				regulator-always-on;
+			};
+		};
+	};
+};
+
+&pinctrl_1 {
+	key_power: key-power-pins {
+		samsung,pins = "gpx0-7";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	key_home: key-home-pins {
+		samsung,pins = "gpx0-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
+	key_volume: key-volume-pins {
+		samsung,pins = "gpx1-4", "gpx1-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+};
+
+&tmu {
+	/* its supply (vtmu) unknown: downstream doesn't name one, the rails are on anyway */
+	status = "okay";
+};
+
+&cpu0 {
+	cpu-supply = <&buck2_reg>;
+	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+&cpu1 {
+	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+&cpu2 {
+	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+&cpu3 {
+	operating-points-v2 = <&cpu0_opp_table>;
+};
+
+/* the display: FIMD0 -> DSIM0 -> EA8061V (downstream: 4 lanes, burst, HS 480 MHz, escape 20 MHz) */
+&fimd {
+	status = "okay";
+};
+
+&dsi_0 {
+	samsung,burst-clock-frequency = <480000000>;
+	samsung,esc-clock-frequency = <20000000>;
+	samsung,pll-clock-frequency = <24000000>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,ea8061v";
+		reg = <0>;
+		vdd-supply = <&ldo30_reg>;
+		vci-supply = <&ldo29_reg>;
+		reset-gpios = <&gpx2 4 GPIO_ACTIVE_LOW>;
+	};
+};
+
+/*
+ * The GPU at a fixed 266 MHz (MPLL 800 MHz / 3), downstream's lowest level (850 mV at ASV group 5;
+ * vdd_g3d stays at S-Boot's 1.1 V for now, no DVFS yet)
+ */
+&gpu {
+	assigned-clocks = <&cmu CLK_DIV_G3D>;
+	assigned-clock-rates = <266666667>;
+	status = "okay";
+};
+
+/*
+ * The RT5033 (charger, the camera's regulators, flash LED) at 0x34 on I2C6, interrupt GPX0(3)
+ * (downstream IF_PMIC_IRQ, pulled up)
+ */
+&i2c_6 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <400000>;
+	status = "okay";
+
+	pmic@34 {
+		compatible = "richtek,rt5033";
+		reg = <0x34>;
+		interrupt-parent = <&gpx0>;
+		interrupts = <3 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-0 = <&if_pmic_int>;
+		pinctrl-names = "default";
+
+		regulators {
+			/* always on in downstream (3.3-4.95 V), left as the bootloader sets it */
+			SAFE_LDO {
+				regulator-always-on;
+			};
+
+			/* the camera's (2.8 V, 1.2 V core), not used yet */
+			LDO {};
+			BUCK {};
+		};
+
+		charger: charger {
+			compatible = "richtek,rt5033-charger";
+			monitored-battery = <&battery>;
+			richtek,usb-connector = <&usb_con>;
+		};
+	};
+};
+
+/*
+ * Motion sensors on I2C7 (downstream i2c_devs7_rev01, board rev >= 1): the InvenSense MPU-6515
+ * (accelerometer, gyroscope) at 0x68, interrupt EINT24 GPX3(0), and the Alps HSCDTD008A
+ * magnetometer at 0x0c; the mount matrices from downstream's orientation tables
+ */
+&i2c_7 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <400000>;
+	status = "okay";
+
+	imu@68 {
+		compatible = "invensense,mpu6515";
+		reg = <0x68>;
+		interrupt-parent = <&gpx3>;
+		interrupts = <0 IRQ_TYPE_EDGE_RISING>;
+		vdd-supply = <&ldo35_reg>;
+		vddio-supply = <&vdd_1v8_codec>;
+		mount-matrix = "-1", "0", "0",
+			       "0", "1", "0",
+			       "0", "0", "-1";
+	};
+
+	magnetometer@c {
+		compatible = "alps,hscdtd008a";
+		reg = <0x0c>;
+		avdd-supply = <&ldo35_reg>;
+		dvdd-supply = <&vdd_1v8_codec>;
+		mount-matrix = "0", "-1", "0",
+			       "1", "0", "0",
+			       "0", "0", "1";
+	};
+};
+
+/* the touch controller: Cypress CYTTSP5 (TT21000 family) at 0x24, interrupt GPX3(5); no reset pin */
+&i2c_3 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <400000>;
+	status = "okay";
+
+	touchscreen@24 {
+		compatible = "cypress,tt21000";
+		reg = <0x24>;
+		interrupt-parent = <&gpx3>;
+		interrupts = <5 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-0 = <&tsp_int>;
+		pinctrl-names = "default";
+		vdd-supply = <&ldo32_reg>;
+		vddio-supply = <&ldo37_reg>;
+	};
+};
+
+&pinctrl_1 {
+	/* the Wi-Fi's SDIO as downstream exynos_dwmci1_cfg_gpio(): pull-up, drive strength 2 */
+	wlan_sdio_clk: wlan-sdio-clk-pins {
+		samsung,pins = "gpk1-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <EXYNOS4_PIN_DRV_LV2>;
+	};
+
+	wlan_sdio_cmd: wlan-sdio-cmd-pins {
+		samsung,pins = "gpk1-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <EXYNOS4_PIN_DRV_LV2>;
+	};
+
+	wlan_sdio_bus: wlan-sdio-bus-pins {
+		samsung,pins = "gpk1-3", "gpk1-4", "gpk1-5", "gpk1-6";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <EXYNOS4_PIN_DRV_LV2>;
+	};
+
+	/* GPK1(2), the controller's card detect, unused: input, pull-down */
+	wlan_sdio_nc: wlan-sdio-nc-pins {
+		samsung,pins = "gpk1-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_INPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+	};
+};
+
+&pinctrl_1 {
+	/* the ABOV's interrupt output is open drain: without the pull-up the line stays low */
+	hall_int: hall-int-pins {
+		samsung,pins = "gpx0-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	proxi_int: proxi-int-pins {
+		samsung,pins = "gpx2-7";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
+	touchkey_int: touchkey-int-pins {
+		samsung,pins = "gpx0-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
+	if_pmic_int: if-pmic-int-pins {
+		samsung,pins = "gpx0-3";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
+	fuel_alert: fuel-alert-pins {
+		samsung,pins = "gpx2-3";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
+	/* pull-up from board revision 1 on (downstream cyttsp5_hw_power); S-Boot: hw_rev=6 */
+	tsp_int: tsp-int-pins {
+		samsung,pins = "gpx3-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+};
+
+/* TSP_TA: tells the touch controller about a charger; downstream holds it low */
+&gpm1 {
+	tsp-ta-hog {
+		gpio-hog;
+		gpios = <3 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "tsp-ta";
+	};
+};
+
+/*
+ * The codec: WM1811 at 0x1a on I2C1, interrupt EINT14 = GPX1(6), LDO1 enable GPM0(7) (DCVDD/AVDD1
+ * from its own LDOs); GPIO and mic bias settings as downstream's wm1811_platform_data
+ */
+&i2c_1 {
+	samsung,i2c-sda-delay = <100>;
+	samsung,i2c-max-bus-freq = <100000>;
+	status = "okay";
+
+	wm1811: audio-codec@1a {
+		compatible = "wlf,wm1811";
+		reg = <0x1a>;
+		/* MCLK1: the SoC's CLKOUT pin with XUSBXTI, 24 MHz (downstream: clkout parent xusbxti) */
+		clocks = <&pmu_system_controller 0>;
+		clock-names = "MCLK1";
+		/* CLKOUT's mux as S-Boot leaves it doesn't match a known parent: XUSBXTI explicitly */
+		assigned-clocks = <&pmu_system_controller 0>;
+		assigned-clock-parents = <&cmu CLK_FIN_PLL>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		interrupt-parent = <&gpx1>;
+		interrupts = <6 IRQ_TYPE_LEVEL_HIGH>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		#sound-dai-cells = <0>;
+
+		wlf,gpio-cfg = <0x3 0x0 0x0 0x0 0x0 0x0 0x0 0x8100 0x100 0x100 0x100>;
+		wlf,micbias-cfg = <0x2f 0x2f>;
+		/* as downstream: MICBIAS2 on for detection, button levels 0x87 */
+		wlf,jd-ext-cap;
+		wlf,micd-lvl-sel = <0x87>;
+		wlf,lineout1-feedback;
+		wlf,ldoena-always-driven;
+
+		AVDD2-supply = <&vdd_1v8_codec>;
+		CPVDD-supply = <&vdd_1v8_codec>;
+		DBVDD1-supply = <&vdd_1v8_codec>;
+		DBVDD2-supply = <&vdd_1v8_codec>;
+		DBVDD3-supply = <&vdd_3v3_codec>;
+		SPKVDD1-supply = <&dc_5v_codec>;
+		SPKVDD2-supply = <&dc_5v_codec>;
+		wlf,ldo1ena-gpios = <&gpm0 7 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&i2s0 {
+	status = "okay";
+};

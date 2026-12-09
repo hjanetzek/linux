@@ -258,7 +258,26 @@ static int midas_aif1_hw_params(struct snd_pcm_substream *substream,
 	return midas_start_fll1(rtd, pll_out);
 }
 
+/*
+ * 24-bit samples come out garbled on the Exynos 3470 (Galaxy S5 mini): with the
+ * codec as clock master the frame has 51 BCLKs at 256 fs, and even with 384 fs
+ * (48 BCLKs, I2S and codec both set up for 24 bits) the samples arrive
+ * scrambled in a 10-sample pattern. 16 bits are clean: offer only those.
+ */
+static int midas_aif1_startup(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+
+	if (!of_device_is_compatible(rtd->card->dev->of_node, "samsung,kminilte-audio"))
+		return 0;
+
+	return snd_pcm_hw_constraint_mask64(substream->runtime,
+					    SNDRV_PCM_HW_PARAM_FORMAT,
+					    SNDRV_PCM_FMTBIT_S16_LE);
+}
+
 static const struct snd_soc_ops midas_aif1_ops = {
+	.startup = midas_aif1_startup,
 	.hw_params = midas_aif1_hw_params,
 };
 

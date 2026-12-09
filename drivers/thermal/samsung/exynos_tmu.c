@@ -810,6 +810,10 @@ static const struct of_device_id exynos_tmu_match[] = {
 		.compatible = "samsung,exynos3250-tmu",
 		.data = (const void *)SOC_ARCH_EXYNOS3250,
 	}, {
+		/* the 3250's TMU; gain 5 (downstream board-kmini-power.c) */
+		.compatible = "samsung,exynos3470-tmu",
+		.data = (const void *)SOC_ARCH_EXYNOS3250,
+	}, {
 		.compatible = "samsung,exynos4210-tmu",
 		.data = (const void *)SOC_ARCH_EXYNOS4210,
 	}, {
@@ -907,6 +911,8 @@ static int exynos_map_dt_data(struct platform_device *pdev)
 		else
 			data->min_efuse_value = 0;
 		data->max_efuse_value = 100;
+		if (of_device_is_compatible(pdev->dev.of_node, "samsung,exynos3470-tmu"))
+			data->gain = 5;
 		break;
 	case SOC_ARCH_EXYNOS5433:
 		data->tmu_set_low_temp = exynos5433_tmu_set_low_temp;

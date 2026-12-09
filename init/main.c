@@ -26,6 +26,7 @@
 #include <linux/delay.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
+#include <linux/kminilte-bringup.h>
 #include <linux/initrd.h>
 #include <linux/memblock.h>
 #include <linux/acpi.h>
@@ -1047,6 +1048,8 @@ void start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_core_init();
+	kminilte_stripe(25, 0xffff8000, false);	/* orange: paging_init and mm_core_init done */
+	kminilte_early_log();
 	maple_tree_init();
 	poking_init();
 	ftrace_init();
@@ -1060,6 +1063,7 @@ void start_kernel(void)
 	 * time - but meanwhile we still have a functioning scheduler.
 	 */
 	sched_init();
+	kminilte_stripe(7, 0xff404040, false);	/* bring-up: dark grey, sched_init */
 
 	if (WARN(!irqs_disabled(),
 		 "Interrupts were enabled *very* early, fixing it\n"))
@@ -1092,6 +1096,7 @@ void start_kernel(void)
 	/* init some links before init_ISA_irqs() */
 	early_irq_init();
 	init_IRQ();
+	kminilte_stripe(7, 0xff804000, false);	/* bring-up: brown, init_IRQ */
 	tick_init();
 	rcu_init_nohz();
 	timers_init();
@@ -1101,6 +1106,7 @@ void start_kernel(void)
 	vdso_setup_data_pages();
 	timekeeping_init();
 	time_init();
+	kminilte_stripe(7, 0xffff0000, false);	/* bring-up: red, time_init */
 
 	/* This must be after timekeeping is initialized */
 	random_init();
@@ -1125,6 +1131,7 @@ void start_kernel(void)
 	 * this. But we do want output early, in case something goes wrong.
 	 */
 	console_init();
+	kminilte_stripe(7, 0xff00ff00, false);	/* bring-up: green, console_init */
 	if (panic_later)
 		panic("Too many boot %s vars at `%s'", panic_later,
 		      panic_param);
@@ -1152,8 +1159,11 @@ void start_kernel(void)
 	acpi_early_init();
 	if (late_time_init)
 		late_time_init();
+	kminilte_stripe(7, 0xff404040, false);	/* bring-up: dark grey, late_time_init */
+	kminilte_timer_diag();
 	sched_clock_init();
 	calibrate_delay();
+	kminilte_stripe(7, 0xff804000, false);	/* bring-up: brown, calibrate_delay */
 
 	arch_cpu_finalize_init();
 
@@ -1162,7 +1172,9 @@ void start_kernel(void)
 	thread_stack_cache_init();
 	cred_init();
 	fork_init();
+	kminilte_stripe(7, 0xffff0000, false);	/* bring-up: red, fork_init */
 	proc_caches_init();
+	kminilte_stripe(7, 0xff8000ff, false);	/* bring-up: purple, proc_caches_init */
 	uts_ns_init();
 	time_ns_init();
 	key_init();
@@ -1170,6 +1182,7 @@ void start_kernel(void)
 	dbg_late_init();
 	net_ns_init();
 	vfs_caches_init();
+	kminilte_stripe(7, 0xff00ffff, false);	/* bring-up: cyan, vfs_caches_init */
 	pagecache_init();
 	signals_init();
 	seq_file_init();
@@ -1179,6 +1192,7 @@ void start_kernel(void)
 	cpuset_init();
 	mem_cgroup_init();
 	cgroup_init();
+	kminilte_stripe(7, 0xffffffff, false);	/* bring-up: white, cgroup_init */
 	taskstats_init_early();
 	delayacct_init();
 
@@ -1186,6 +1200,7 @@ void start_kernel(void)
 	arch_post_acpi_subsys_init();
 	kcsan_init();
 
+	kminilte_stripe(7, 0xffffff00, false);	/* bring-up: yellow, before rest_init */
 	/* Do the rest non-__init'ed, we're now alive */
 	rest_init();
 
@@ -1554,6 +1569,9 @@ void __weak free_initmem(void)
 static int __ref kernel_init(void *unused)
 {
 	int ret;
+
+	kminilte_stripe(6, 0xff00ffff, false);	/* cyan: kernel_init */
+	kminilte_stripe(7, 0xff0000ff, false);	/* bring-up: blue, kernel_init */
 
 	init_userspace_fs();
 
