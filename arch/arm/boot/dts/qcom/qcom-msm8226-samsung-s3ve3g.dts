@@ -1330,6 +1330,9 @@
 	qcom,auto-recharge-threshold-voltage = <4100000>;
 	qcom,minimum-input-voltage = <4300000>;
 
+	/* the SM5502 tells the source's type: the USB input limit follows it (500 mA, 1 A, 1.5 A) */
+	extcon = <&muic>;
+
 	status = "okay";
 };
 
