@@ -11,6 +11,11 @@
 #   the recipe, commits it to the overlay branch and builds the packages; this job watches that run
 #   (title "kernel-fork <branch> <sha>"). Needs the secret NURA_DISPATCH_TOKEN (fine-grained,
 #   hjanetzek/nura-builds: Contents read/write, Actions read); without it the job only says so.
+# - arch-builds: the same for github.com/hjanetzek/arch-builds (its kernel-fork workflow, event
+#   kernel-fork, the same payload with recipe = ARCH_RECIPE), when the device's .conf has an
+#   ARCH_RECIPE; secret ARCH_DISPATCH_TOKEN (hjanetzek/arch-builds: Contents read/write, Actions read)
+# The device's .conf may set BASE (default upstream-<version>, the branch name's last part) and
+# PKGVER (default <version>) for bases that aren't kernel.org releases.
 # Protocol: docs/kernel-fork.md in nura-builds.
 name: kernel
 run-name: kernel ${{ github.ref_name }}
@@ -34,6 +39,7 @@ jobs:
       branch: ${{ steps.what.outputs.branch }}
       device: ${{ steps.what.outputs.device }}
       sha: ${{ steps.what.outputs.sha }}
+      pkgver: ${{ steps.what.outputs.pkgver }}
       url: ${{ steps.publish.outputs.url }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -45,9 +51,15 @@ jobs:
           version=${branch##*-}                            # 7.3.6
           device=${branch#linux-}; device=${device%-*}     # xiaomi-hermes
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')
-          cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/upstream-$version...$sha")
+          conf=$(gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/nura-ci/devices/$device.conf?ref=$GITHUB_SHA") ||
+            { echo "no nura-ci/devices/$device.conf"; exit 1; }
+          base=$(echo "$conf" | sed -n 's/^BASE=//p'); base=${base:-upstream-$version}
+          pkgver=$(echo "$conf" | sed -n 's/^PKGVER=//p'); pkgver=${pkgver:-$version}
+          cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$sha")
           status=$(echo "$cmp" | jq -r .status); n=$(echo "$cmp" | jq -r .ahead_by)
-          [ "$status" = ahead ] || { echo "$branch isn't on upstream-$version ($status)"; exit 1; }
+          [ "$status" = ahead ] || { echo "$branch isn't on $base ($status)"; exit 1; }
+          printf 'base=%s\npkgver=%s\n' "$base" "$pkgver" >> "$GITHUB_OUTPUT"
           printf 'branch=%s\nversion=%s\ndevice=%s\nsha=%s\nn=%s\ndepth=%s\n' \
             "$branch" "$version" "$device" "$sha" "$n" "$((n + 2))" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
@@ -120,6 +132,7 @@ jobs:
           DEVICE: ${{ needs.series.outputs.device }}
           SHA: ${{ needs.series.outputs.sha }}
           URL: ${{ needs.series.outputs.url }}
+          PKGVER: ${{ needs.series.outputs.pkgver }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "no NURA_DISPATCH_TOKEN secret: not packaged" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
@@ -127,9 +140,10 @@ jobs:
           . "nura-ci/devices/$DEVICE.conf"
           start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           jq -n --arg b "$BRANCH" --arg s "$SHA" --arg u "$URL" --arg r "$NURA_RECIPE" \
-            --arg n "$NURA_BRANCH" --arg w "$NURA_WORKFLOW" --arg a "$NURA_ARTIFACT" \
+            --arg n "$NURA_BRANCH" --arg w "$NURA_WORKFLOW" --arg a "${NURA_ARTIFACT:-}" \
+            --arg v "$PKGVER" --arg t "${NURA_SETS:-}" --arg x "${NURA_SETS_ARCH:-aarch64}" \
             '{event_type: "kernel-fork", client_payload: {branch: $b, sha: $s, series: $u, recipe: $r,
-              nura_branch: $n, workflow: $w, artifact: $a}}' |
+              nura_branch: $n, workflow: $w, artifact: $a, pkgver: $v, sets: $t, sets_arch: $x}}' |
             gh api repos/hjanetzek/nura-builds/dispatches --input -
           title="kernel-fork $BRANCH $SHA"
           id=
@@ -143,3 +157,45 @@ jobs:
           [ -n "$id" ] || { echo "nura-builds' run didn't appear"; exit 1; }
           echo "nura-builds: https://github.com/hjanetzek/nura-builds/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
           gh run watch "$id" -R hjanetzek/nura-builds --interval 60 --exit-status > /dev/null
+
+  arch-builds:
+    needs: [series, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: nura-ci, persist-credentials: false }
+      - name: Dispatch arch-builds (when the device has an ARCH_RECIPE), watch its run
+        env:
+          GH_TOKEN: ${{ secrets.ARCH_DISPATCH_TOKEN }}
+          BRANCH: ${{ needs.series.outputs.branch }}
+          DEVICE: ${{ needs.series.outputs.device }}
+          SHA: ${{ needs.series.outputs.sha }}
+          URL: ${{ needs.series.outputs.url }}
+          PKGVER: ${{ needs.series.outputs.pkgver }}
+        run: |
+          . "nura-ci/devices/$DEVICE.conf"
+          if [ -z "${ARCH_RECIPE:-}" ]; then
+            echo "no ARCH_RECIPE for $DEVICE: not packaged for arch-builds" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "no ARCH_DISPATCH_TOKEN secret: not packaged for arch-builds" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          jq -n --arg b "$BRANCH" --arg s "$SHA" --arg u "$URL" --arg r "$ARCH_RECIPE" \
+            --arg n "${ARCH_BRANCH:-main}" --arg v "$PKGVER" \
+            '{event_type: "kernel-fork", client_payload: {branch: $b, sha: $s, series: $u, recipe: $r,
+              nura_branch: $n, pkgver: $v}}' |
+            gh api repos/hjanetzek/arch-builds/dispatches --input -
+          title="kernel-fork $BRANCH $SHA"
+          id=
+          for i in $(seq 1 30); do
+            id=$(gh run list -R hjanetzek/arch-builds --workflow kernel-fork.yml --limit 20 \
+              --json databaseId,createdAt,displayTitle \
+              --jq "[.[] | select(.createdAt >= \"$start\" and .displayTitle == \"$title\")][0].databaseId // empty")
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          [ -n "$id" ] || { echo "arch-builds' run didn't appear"; exit 1; }
+          echo "arch-builds: https://github.com/hjanetzek/arch-builds/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" -R hjanetzek/arch-builds --interval 60 --exit-status > /dev/null
