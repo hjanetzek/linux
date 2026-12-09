@@ -26,6 +26,7 @@
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
+#include <linux/extcon.h>
 #include <linux/extcon-provider.h>
 #include <linux/iio/consumer.h>
 #include <linux/math64.h>
@@ -142,6 +143,14 @@ struct smbb_charger {
 
 	struct regulator_desc otg_rdesc;
 	struct regulator_dev *otg_reg;
+
+	/*
+	 * optional: a USB switch's extcon device (DT "extcon") telling the source's type; the USB
+	 * input limit follows it (smbb_source_work)
+	 */
+	struct extcon_dev *source_edev;
+	struct notifier_block source_nb;
+	struct work_struct source_work;
 };
 
 static const unsigned int smbb_usb_extcon_cable[] = {
@@ -953,6 +962,45 @@ static const struct regulator_ops smbb_chg_otg_ops = {
 	.is_enabled = smbb_chg_otg_is_enabled,
 };
 
+/*
+ * The USB input current limit for the source a USB switch (an extcon device, e.g. the Galaxy S III
+ * Neo's SM5502) reports: the USB specification's 500 mA from a standard port, 1 A from a charging
+ * downstream port (1.5 A allowed, a hub's shared supply may not have it), 1.5 A from a dedicated
+ * charger. Without a known source the limit stays at 500 mA.
+ */
+static void smbb_source_work(struct work_struct *work)
+{
+	struct smbb_charger *chg = container_of(work, struct smbb_charger, source_work);
+	unsigned int limit = 500000;
+	const char *what = "unknown";
+	int rc;
+
+	if (extcon_get_state(chg->source_edev, EXTCON_CHG_USB_DCP) > 0) {
+		limit = 1500000;
+		what = "dedicated charger";
+	} else if (extcon_get_state(chg->source_edev, EXTCON_CHG_USB_CDP) > 0) {
+		limit = 1000000;
+		what = "charging port";
+	} else if (extcon_get_state(chg->source_edev, EXTCON_CHG_USB_SDP) > 0) {
+		what = "standard port";
+	}
+
+	rc = smbb_charger_attr_write(chg, ATTR_USBIN_IMAX, limit);
+	if (rc)
+		dev_err(chg->dev, "failed to set the USB input limit: %d\n", rc);
+	else
+		dev_info(chg->dev, "USB input limit %u mA (%s)\n", limit / 1000, what);
+	power_supply_changed(chg->usb_psy);
+}
+
+static int smbb_source_notifier(struct notifier_block *nb, unsigned long event, void *ptr)
+{
+	struct smbb_charger *chg = container_of(nb, struct smbb_charger, source_nb);
+
+	schedule_work(&chg->source_work);
+	return NOTIFY_OK;
+}
+
 static int smbb_charger_probe(struct platform_device *pdev)
 {
 	struct power_supply_config bat_cfg = {};
@@ -979,6 +1027,14 @@ static int smbb_charger_probe(struct platform_device *pdev)
 	if (rc) {
 		dev_err(&pdev->dev, "missing or invalid 'reg' property\n");
 		return rc;
+	}
+
+	/* optional: the USB switch telling the source's type (before anything is registered) */
+	if (of_property_present(pdev->dev.of_node, "extcon")) {
+		chg->source_edev = extcon_get_edev_by_phandle(&pdev->dev, 0);
+		if (IS_ERR(chg->source_edev))
+			return dev_err_probe(&pdev->dev, PTR_ERR(chg->source_edev),
+					     "failed to get the USB switch's extcon device\n");
 	}
 
 	rc = regmap_read(chg->regmap, chg->addr + SMBB_MISC_REV2, &chg->revision);
@@ -1159,6 +1215,17 @@ static int smbb_charger_probe(struct platform_device *pdev)
 		}
 	}
 
+	if (chg->source_edev) {
+		INIT_WORK(&chg->source_work, smbb_source_work);
+		chg->source_nb.notifier_call = smbb_source_notifier;
+		rc = devm_extcon_register_notifier_all(&pdev->dev, chg->source_edev,
+						       &chg->source_nb);
+		if (rc)
+			return dev_err_probe(&pdev->dev, rc,
+					     "failed to register for the USB switch's events\n");
+		schedule_work(&chg->source_work);
+	}
+
 	platform_set_drvdata(pdev, chg);
 
 	return 0;
@@ -1170,6 +1237,8 @@ static void smbb_charger_remove(struct platform_device *pdev)
 
 	chg = platform_get_drvdata(pdev);
 
+	if (chg->source_edev)
+		cancel_work_sync(&chg->source_work);
 	regmap_update_bits(chg->regmap, chg->addr + SMBB_CHG_CTRL, CTRL_EN, 0);
 }
 
