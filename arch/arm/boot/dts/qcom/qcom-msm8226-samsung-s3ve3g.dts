@@ -12,6 +12,10 @@
 /dts-v1/;
 
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/soc/qcom,apr.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
 #include "qcom-msm8226.dtsi"
 #include "pm8226.dtsi"
 
@@ -757,4 +761,248 @@
 	extcon = <&muic>;
 	v1p8-supply = <&pm8226_l10>;
 	v3p3-supply = <&pm8226_l20>;
+};
+
+/*
+ * Audio: the ADSP (LPASS Hexagon) with the APR audio services, the SLIMbus controller (NGD, the
+ * ADSP is the bus manager) and the WCD9306 (Tapan) codec on it. From the downstream msm8226.dtsi
+ * (slim_msm, tapan_codec, qcom,lpass) and the MSM8974 work (z3ntu, the Xperia Z2 project).
+ */
+&adsp {
+	status = "okay";
+
+	smd-edge {
+		apr {
+			compatible = "qcom,apr-v2";
+			qcom,smd-channels = "apr_audio_svc";
+			qcom,domain = <APR_DOMAIN_ADSP>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			service@3 {
+				reg = <APR_SVC_ADSP_CORE>;
+				compatible = "qcom,q6core";
+			};
+
+			q6afe: service@4 {
+				compatible = "qcom,q6afe";
+				reg = <APR_SVC_AFE>;
+
+				q6afedai: dais {
+					compatible = "qcom,q6afe-dais";
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#sound-dai-cells = <1>;
+				};
+			};
+
+			q6asm: service@7 {
+				compatible = "qcom,q6asm";
+				reg = <APR_SVC_ASM>;
+
+				q6asmdai: dais {
+					compatible = "qcom,q6asm-dais";
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#sound-dai-cells = <1>;
+
+					dai@0 {
+						reg = <0>;
+					};
+
+					dai@1 {
+						reg = <1>;
+					};
+
+					dai@2 {
+						reg = <2>;
+					};
+				};
+			};
+
+			q6adm: service@8 {
+				compatible = "qcom,q6adm";
+				reg = <APR_SVC_ADM>;
+
+				q6routing: routing {
+					compatible = "qcom,q6adm-routing";
+					#sound-dai-cells = <0>;
+				};
+			};
+		};
+	};
+};
+
+&soc {
+	slimbam: dma-controller@fe104000 {
+		compatible = "qcom,bam-v1.4.0";
+		reg = <0xfe104000 0x20000>;
+		interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>;
+		#dma-cells = <1>;
+		qcom,controlled-remotely;
+		num-channels = <31>;
+		qcom,ee = <1>;
+		qcom,num-ees = <2>;
+	};
+
+	slim_msm: slim-ngd@fe12f000 {
+		compatible = "qcom,slim-ngd-v1.5.0";
+		reg = <0xfe12f000 0x35000>;
+		interrupts = <GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>;
+		dmas = <&slimbam 3>, <&slimbam 4>;
+		dma-names = "rx", "tx";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ngd@1 {
+			reg = <1>;
+			#address-cells = <2>;
+			#size-cells = <0>;
+
+			/* elemental addresses 00 00 e0 00 17 02 and 00 01 e0 00 17 02 */
+			tapan_ifd: ifd@0,0 {
+				compatible = "slim217,e0";
+				reg = <0 0>;
+			};
+
+			wcd9306: codec@1,0 {
+				compatible = "slim217,e0";
+				reg = <1 0>;
+
+				pinctrl-0 = <&cdc_reset_default &cdc_int_default &cdc_mclk_default &hp_det_default>;
+				pinctrl-names = "default";
+
+				/* 9.6 MHz: the PMIC's divided crystal clock, on PM8226 GPIO1 */
+				clocks = <&rpmcc RPM_SMD_DIV_CLK1>;
+				clock-names = "mclk";
+
+				/* the jack's detect switch (downstream earjack, qcom,earjack-detect-gpio) */
+				hp-det-gpios = <&tlmm 69 GPIO_ACTIVE_LOW>;
+
+				/* downstream qcom,cdc-micbias1-ext-cap (s3ve3g) */
+				qcom,micbias1-ext-cap;
+
+				interrupts-extended = <&tlmm 68 IRQ_TYPE_LEVEL_HIGH>;
+				reset-gpios = <&tlmm 72 GPIO_ACTIVE_LOW>;
+
+				slim-ifc-dev = <&tapan_ifd>;
+
+				vdd-buck-supply = <&pm8226_s4>;
+				vdd-buckhelper-supply = <&pm8226_l25>;
+				vdd-h-supply = <&pm8226_l6>;
+				vdd-px-supply = <&pm8226_l6>;
+				vdd-cx-supply = <&pm8226_l4>;
+
+				#sound-dai-cells = <1>;
+			};
+		};
+	};
+};
+
+&tlmm {
+	cdc_reset_default: cdc-reset-default-state {
+		pins = "gpio72";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	/* low with a plug in: measured with the pull-up (high without a plug) */
+	hp_det_default: hp-det-default-state {
+		pins = "gpio69";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cdc_int_default: cdc-int-default-state {
+		pins = "gpio68";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+};
+
+&pm8226_gpios {
+	/*
+	 * The codec's MCLK (downstream XO_PMIC_CDC_MCLK): digital output, CMOS, no pull, VIN3,
+	 * high strength, function 1
+	 */
+	cdc_mclk_default: cdc-mclk-default-state {
+		pins = "gpio1";
+		function = PMIC_GPIO_FUNC_FUNC1;
+		power-source = <3>;
+		drive-push-pull;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_HIGH>;
+		bias-disable;
+		output-high;
+	};
+};
+
+/ {
+	/*
+	 * The sound card: mainline's APQ8096 machine driver (DT links, SLIMbus channels 144+ and
+	 * 128+ as downstream msm8226.c). Microphones and their biases from the downstream board
+	 * routing: main mic AMIC1 and AMIC3 on MIC BIAS1, headset mic AMIC2 and AMIC4 on MIC BIAS2.
+	 */
+	sound {
+		compatible = "qcom,msm8226-sndcard";
+		model = "Samsung Galaxy S III Neo";
+
+		audio-routing =
+			"AMIC1", "MIC BIAS1 External",
+			"AMIC2", "MIC BIAS2 External",
+			"AMIC3", "MIC BIAS1 External",
+			"AMIC4", "MIC BIAS2 External";
+
+		mm1-dai-link {
+			link-name = "MultiMedia1";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+			};
+		};
+
+		mm2-dai-link {
+			link-name = "MultiMedia2";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+			};
+		};
+
+		slim-playback-dai-link {
+			link-name = "SLIM Playback";
+
+			cpu {
+				sound-dai = <&q6afedai SLIMBUS_0_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				/* tapan_rx1, "AIF1 Playback" */
+				sound-dai = <&wcd9306 0>;
+			};
+		};
+
+		slim-capture-dai-link {
+			link-name = "SLIM Capture";
+
+			cpu {
+				sound-dai = <&q6afedai SLIMBUS_0_TX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				/* tapan_tx1, "AIF1 Capture" */
+				sound-dai = <&wcd9306 1>;
+			};
+		};
+	};
 };
