@@ -1,0 +1,145 @@
+# Kernel CI of the fork (github.com/hjanetzek/linux), on pushes to build/<device branch>: those
+# branches are a device branch (linux-<device>-<version>, the series on upstream-<version>) merged
+# with this nura-ci strand (tools/kernel-fork-push.sh in nura-builds makes and pushes them).
+# - series: the device branch's commits as patches (git format-patch --zero-commit --no-numbered
+#   --no-signature, the same as nura-builds' tools/kernel-fork-patches.py), published as the asset
+#   <branch>-<sha12>.tar.gz of the release series/<branch> (public: downloadable without a token)
+# - build: the kernel with the device's defconfig from the tree (nura-ci/devices/<device>.conf),
+#   clang, on an arm64 runner; artifact kernel-<device>-<sha> (Image, DTB, the boot image's vmlinuz,
+#   .config, System.map)
+# - package: dispatches nura-builds' kernel-fork.yml with the series' URL: it puts the patches into
+#   the recipe, commits it to the overlay branch and builds the packages; this job watches that run
+#   (title "kernel-fork <branch> <sha>"). Needs the secret NURA_DISPATCH_TOKEN (fine-grained,
+#   hjanetzek/nura-builds: Contents read/write, Actions read); without it the job only says so.
+# Protocol: docs/kernel-fork.md in nura-builds.
+name: kernel
+run-name: kernel ${{ github.ref_name }}
+
+on:
+  push:
+    branches: ["build/**"]
+
+concurrency:
+  group: kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: { contents: read }
+
+jobs:
+  series:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: write }
+    outputs:
+      branch: ${{ steps.what.outputs.branch }}
+      device: ${{ steps.what.outputs.device }}
+      sha: ${{ steps.what.outputs.sha }}
+      url: ${{ steps.publish.outputs.url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: what
+        name: Device branch, device, commit, number of commits on its base
+        run: |
+          branch=${GITHUB_REF_NAME#build/}                 # linux-xiaomi-hermes-7.3.6
+          version=${branch##*-}                            # 7.3.6
+          device=${branch#linux-}; device=${device%-*}     # xiaomi-hermes
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')
+          cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/upstream-$version...$sha")
+          status=$(echo "$cmp" | jq -r .status); n=$(echo "$cmp" | jq -r .ahead_by)
+          [ "$status" = ahead ] || { echo "$branch isn't on upstream-$version ($status)"; exit 1; }
+          printf 'branch=%s\nversion=%s\ndevice=%s\nsha=%s\nn=%s\ndepth=%s\n' \
+            "$branch" "$version" "$device" "$sha" "$n" "$((n + 2))" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with: { fetch-depth: "${{ steps.what.outputs.depth }}", persist-credentials: false }
+      - id: publish
+        name: Patches, as a release asset
+        env:
+          BRANCH: ${{ steps.what.outputs.branch }}
+          SHA: ${{ steps.what.outputs.sha }}
+          N: ${{ steps.what.outputs.n }}
+        run: |
+          [ "$(git rev-parse HEAD^1)" = "$SHA" ]
+          mkdir -p "$RUNNER_TEMP/series/patches"
+          git format-patch --zero-commit --no-signature --no-numbered --quiet \
+            -o "$RUNNER_TEMP/series/patches" "-$N" "$SHA"
+          [ "$(ls "$RUNNER_TEMP/series/patches" | wc -l)" = "$N" ]
+          printf 'BRANCH=%s\nSHA=%s\n' "$BRANCH" "$SHA" > "$RUNNER_TEMP/series/series.env"
+          asset=$BRANCH-${SHA:0:12}.tar.gz
+          tar -czf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/series" .
+          tag=series/$BRANCH
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --target "$SHA" --prerelease --title "$BRANCH: patch series" \
+              --notes "The patch series of $BRANCH (one asset per pushed commit), made by the nura-ci strand's kernel.yml for nura-builds' recipes."
+          gh release upload "$tag" "$RUNNER_TEMP/$asset" --clobber
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$asset"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "series: $N patches, $url" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: series
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm bc bison flex libssl-dev libelf-dev cpio ccache python3 >/dev/null
+          clang --version | head -1
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.series.outputs.device }}-${{ needs.series.outputs.sha }}
+          restore-keys: ccache-${{ needs.series.outputs.device }}-
+      - name: Build
+        env: { CCACHE_DIR: "/home/runner/.cache/ccache", CCACHE_MAXSIZE: 2G }
+        run: |
+          nura-ci/build.sh "${{ needs.series.outputs.device }}" "$RUNNER_TEMP/out"
+          ccache -s | head -8
+          sha=${{ needs.series.outputs.sha }}
+          echo "kernel $(cat "$RUNNER_TEMP/out/artifacts/kernel.release") from ${{ needs.series.outputs.branch }} ${sha:0:12}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kernel-${{ needs.series.outputs.device }}-${{ needs.series.outputs.sha }}
+          path: ${{ runner.temp }}/out/artifacts
+          retention-days: 14
+
+  package:
+    needs: [series, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: nura-ci, persist-credentials: false }
+      - name: Dispatch nura-builds, watch its run
+        env:
+          GH_TOKEN: ${{ secrets.NURA_DISPATCH_TOKEN }}
+          BRANCH: ${{ needs.series.outputs.branch }}
+          DEVICE: ${{ needs.series.outputs.device }}
+          SHA: ${{ needs.series.outputs.sha }}
+          URL: ${{ needs.series.outputs.url }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "no NURA_DISPATCH_TOKEN secret: not packaged" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          . "nura-ci/devices/$DEVICE.conf"
+          start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          jq -n --arg b "$BRANCH" --arg s "$SHA" --arg u "$URL" --arg r "$NURA_RECIPE" \
+            --arg n "$NURA_BRANCH" --arg w "$NURA_WORKFLOW" --arg a "$NURA_ARTIFACT" \
+            '{event_type: "kernel-fork", client_payload: {branch: $b, sha: $s, series: $u, recipe: $r,
+              nura_branch: $n, workflow: $w, artifact: $a}}' |
+            gh api repos/hjanetzek/nura-builds/dispatches --input -
+          title="kernel-fork $BRANCH $SHA"
+          id=
+          for i in $(seq 1 30); do
+            id=$(gh run list -R hjanetzek/nura-builds --workflow kernel-fork.yml --limit 20 \
+              --json databaseId,createdAt,displayTitle \
+              --jq "[.[] | select(.createdAt >= \"$start\" and .displayTitle == \"$title\")][0].databaseId // empty")
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          [ -n "$id" ] || { echo "nura-builds' run didn't appear"; exit 1; }
+          echo "nura-builds: https://github.com/hjanetzek/nura-builds/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" -R hjanetzek/nura-builds --interval 60 --exit-status > /dev/null
