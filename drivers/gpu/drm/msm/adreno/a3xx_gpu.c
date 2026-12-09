@@ -505,8 +505,13 @@ static int a3xx_vbif_halt(struct msm_gpu *gpu)
 	u32 ack;
 	int ret;
 
-	/* A306(A) only have three VBIF XIN ports. */
-	if (adreno_is_a306(adreno_gpu) || adreno_is_a306a(adreno_gpu))
+	/*
+	 * A306(A) only have three VBIF XIN ports. So has the A305B (MSM8226): it acks bits 0-2 only
+	 * (HALT_CTRL1 0x70007), and waiting for six made every runtime suspend time out after 1 s
+	 * and fail with -EBUSY, while a new submit waited for it (100-1000 ms stalls of the UI).
+	 */
+	if (adreno_is_a306(adreno_gpu) || adreno_is_a306a(adreno_gpu) ||
+	    adreno_is_a305b(adreno_gpu))
 		mask = GENMASK(2, 0);
 
 	gpu_write(gpu, REG_A3XX_VBIF_XIN_HALT_CTRL0, mask);
