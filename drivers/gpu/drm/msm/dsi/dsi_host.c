@@ -196,6 +196,10 @@ static inline u32 dsi_read(struct msm_dsi_host *msm_host, u32 reg)
 
 static inline void dsi_write(struct msm_dsi_host *msm_host, u32 reg, u32 data)
 {
+	/* bring-up trace; not the interrupt acknowledgements (FIFO_STATUS 0x08, INTR_CTRL 0x10c, ...) */
+	if (unlikely(msm_reglog) && reg != 0x08 && reg != 0x10c && reg != 0x0b0 && reg != 0x064 &&
+	    reg != 0x0bc && reg != 0x004)
+		trace_printk("dsi w %03x %08x\n", reg, data);
 	writel(data, msm_host->ctrl_base + reg);
 }
 

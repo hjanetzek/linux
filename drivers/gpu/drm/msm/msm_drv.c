@@ -50,6 +50,11 @@ bool dumpstate;
 MODULE_PARM_DESC(dumpstate, "Dump KMS state on errors");
 module_param(dumpstate, bool, 0600);
 
+/* nura-builds bring-up: trace DSI and MDP5 register writes (trace_printk, /sys/kernel/tracing/trace) */
+bool msm_reglog;
+MODULE_PARM_DESC(reglog, "Trace DSI and MDP5 register writes (bring-up)");
+module_param_named(reglog, msm_reglog, bool, 0600);
+
 static bool modeset = true;
 MODULE_PARM_DESC(modeset, "Use kernel modesetting [KMS] (1=on (default), 0=disable)");
 module_param(modeset, bool, 0600);
