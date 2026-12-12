@@ -156,7 +156,13 @@ static int axg_tdm_iface_startup(struct snd_pcm_substream *substream,
 		return -EINVAL;
 	}
 
-	if (snd_soc_component_active(dai->component)) {
+	/*
+	 * iface->rate is set by hw_params: before the first one (the other
+	 * direction opened but not configured yet, e.g. a full-duplex client
+	 * opening both before configuring either) there is no rate to follow,
+	 * and constraining to 0 would fail the open with -EINVAL
+	 */
+	if (snd_soc_component_active(dai->component) && iface->rate) {
 		/* Apply component wide rate symmetry */
 		ret = snd_pcm_hw_constraint_single(substream->runtime,
 						   SNDRV_PCM_HW_PARAM_RATE,
