@@ -50,8 +50,19 @@ static int gpio_poweroff_do_poweroff(struct sys_off_data *data)
 	 * Warn the user that the attempt to poweroff via gpio-poweroff
 	 * has gone wrong.
 	 */
-	WARN(1, "Failed to poweroff via gpio-poweroff mechanism\n");
+	//WARN(1, "Failed to poweroff via gpio-poweroff mechanism\n");
 
+	return NOTIFY_DONE;
+}
+
+/*
+ * The POWER_OFF chain is an atomic notifier, called under rcu_read_lock(),
+ * so a GPIO that can sleep (I2C expander, firmware mailbox, etc.) must be
+ * driven from the blocking POWER_OFF_PREPARE chain instead. A no-op POWER_OFF
+ * handler is still registered so that kernel_can_power_off() reports true.
+ */
+static int gpio_poweroff_nop(struct sys_off_data *data)
+{
 	return NOTIFY_DONE;
 }
 
@@ -61,6 +72,7 @@ static int gpio_poweroff_probe(struct platform_device *pdev)
 	bool input = false;
 	enum gpiod_flags flags;
 	int priority = SYS_OFF_PRIO_DEFAULT;
+	bool export = false;
 	int ret;
 
 	gpio_poweroff = devm_kzalloc(&pdev->dev, sizeof(*gpio_poweroff), GFP_KERNEL);
@@ -92,10 +104,32 @@ static int gpio_poweroff_probe(struct platform_device *pdev)
 	if (IS_ERR(gpio_poweroff->reset_gpio))
 		return PTR_ERR(gpio_poweroff->reset_gpio);
 
-	ret = devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF,
-					    priority, gpio_poweroff_do_poweroff, gpio_poweroff);
-	if (ret)
+	export = device_property_read_bool(&pdev->dev, "export");
+	if (export) {
+		gpiod_export(gpio_poweroff->reset_gpio, true);
+		gpiod_export_link(&pdev->dev, "poweroff-gpio", gpio_poweroff->reset_gpio);
+	}
+
+	if (gpiod_cansleep(gpio_poweroff->reset_gpio)) {
+		ret = devm_register_sys_off_handler(&pdev->dev,
+						    SYS_OFF_MODE_POWER_OFF_PREPARE,
+						    priority, gpio_poweroff_do_poweroff,
+						    gpio_poweroff);
+		if (!ret)
+			ret = devm_register_sys_off_handler(&pdev->dev,
+							    SYS_OFF_MODE_POWER_OFF,
+							    priority, gpio_poweroff_nop,
+							    NULL);
+	} else {
+		ret = devm_register_sys_off_handler(&pdev->dev,
+						    SYS_OFF_MODE_POWER_OFF,
+						    priority, gpio_poweroff_do_poweroff,
+						    gpio_poweroff);
+	}
+	if (ret) {
+		gpiod_unexport(gpio_poweroff->reset_gpio);
 		return dev_err_probe(&pdev->dev, ret, "Cannot register poweroff handler\n");
+	}
 
 	return 0;
 }

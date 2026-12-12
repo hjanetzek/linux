@@ -1201,6 +1201,16 @@ config REGULATOR_RASPBERRYPI_TOUCHSCREEN_V2
 	  unit. The regulator is used to enable power to the display and to
 	  control backlight PWM.
 
+config REGULATOR_WAVESHARE_TOUCHSCREEN
+	tristate "Waveshare touchscreen panel regulator"
+	depends on BACKLIGHT_CLASS_DEVICE
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  This driver supports regulator on the waveshare
+	  touchscreen unit. The regulator is used to enable power to the
+	  display and to control backlight.
+
 config REGULATOR_RC5T583
 	tristate "RICOH RC5T583 Power regulators"
 	depends on MFD_RC5T583
@@ -1817,5 +1827,24 @@ config REGULATOR_QCOM_LABIBB
 	  based PMIC implementations. LAB can be used as positive
 	  boost regulator and IBB can be used as a negative boost regulator
 	  for LCD display panel.
+
+config REGULATOR_EDATEC_PANEL
+	tristate "EDATEC panel regulator support"
+	depends on BACKLIGHT_CLASS_DEVICE
+	depends on I2C
+	select REGMAP_I2C
+	select GPIO_REGMAP
+	help
+	  This driver provides support for controlling the panel's power supply,
+	  including the necessary voltage and current regulation for proper
+	  backlight and LCD operation.
+
+	  The driver communicates with the regulator hardware via the I2C bus.
+	  Configuration is done through the Device Tree. You will need to enable
+	  the appropriate Device Tree overlay or add the necessary node to your
+	  Device Tree source file to make use of this driver.
+
+	  Say Y or M here if your system uses an EDATEC 101c/070c display panel.
+	  Otherwise, say N.
 
 endif
