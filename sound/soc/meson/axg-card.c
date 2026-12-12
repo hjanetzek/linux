@@ -326,8 +326,17 @@ static int axg_card_add_link(struct snd_soc_card *card, struct device_node *np,
 
 	if (axg_card_cpu_is_playback_fe(dai_link->cpus->of_node))
 		return meson_card_set_fe_link(card, dai_link, np, true);
-	else if (axg_card_cpu_is_capture_fe(dai_link->cpus->of_node))
+	else if (axg_card_cpu_is_capture_fe(dai_link->cpus->of_node)) {
+		/*
+		 * Start the backend (the TDMIN formatter: reset, enable) before the
+		 * TODDR's DMA: the other way round, the capture starts on a random
+		 * slot of the frame about one start in five on the g12b (S922X),
+		 * rotating the channels in memory, TODDR_SYNC_CH and the
+		 * formatter's reset notwithstanding
+		 */
+		dai_link->trigger[SNDRV_PCM_STREAM_CAPTURE] = SND_SOC_DPCM_TRIGGER_POST;
 		return meson_card_set_fe_link(card, dai_link, np, false);
+	}
 
 
 	ret = meson_card_set_be_link(card, dai_link, np);

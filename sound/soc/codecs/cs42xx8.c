@@ -558,6 +558,10 @@ int cs42xx8_probe(struct device *dev, struct regmap *regmap, struct cs42xx8_driv
 	if (IS_ERR(cs42xx8->gpiod_reset))
 		return PTR_ERR(cs42xx8->gpiod_reset);
 
+	/* RST low pulse width: 1 ms at least (datasheet DS648F5) */
+	if (cs42xx8->gpiod_reset)
+		usleep_range(1000, 2000);
+
 	gpiod_set_value_cansleep(cs42xx8->gpiod_reset, 0);
 
 	cs42xx8->clk = devm_clk_get(dev, "mclk");

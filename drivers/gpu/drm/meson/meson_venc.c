@@ -1711,7 +1711,7 @@ void meson_venc_mipi_dsi_mode_set(struct meson_drm *priv,
 	writel_relaxed(vavon_eline, priv->io_base + _REG(L_OEV1_VE_ADDR));
 
 	/* Hsync signal for TTL */
-	if (mode->flags & DRM_MODE_FLAG_PHSYNC) {
+	if (mode->flags & DRM_MODE_FLAG_NHSYNC) {
 		writel_relaxed(hso_begin, priv->io_base + _REG(L_STH1_HS_ADDR));
 		writel_relaxed(hso_end, priv->io_base + _REG(L_STH1_HE_ADDR));
 	} else {
@@ -1724,7 +1724,7 @@ void meson_venc_mipi_dsi_mode_set(struct meson_drm *priv,
 	/* Vsync signal for TTL */
 	writel_relaxed(vso_begin, priv->io_base + _REG(L_STV1_HS_ADDR));
 	writel_relaxed(vso_end, priv->io_base + _REG(L_STV1_HE_ADDR));
-	if (mode->flags & DRM_MODE_FLAG_PVSYNC) {
+	if (mode->flags & DRM_MODE_FLAG_NVSYNC) {
 		writel_relaxed(vso_bline, priv->io_base + _REG(L_STV1_VS_ADDR));
 		writel_relaxed(vso_eline, priv->io_base + _REG(L_STV1_VE_ADDR));
 	} else {

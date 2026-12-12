@@ -16,6 +16,8 @@ struct snd_kcontrol;
 
 struct axg_tdm_formatter_hw {
 	unsigned int skew_offset;
+	/* the channel swap register (each nibble: the source of a slot within its group of 8) */
+	unsigned int swap_reg;
 };
 
 struct axg_tdm_formatter_ops {

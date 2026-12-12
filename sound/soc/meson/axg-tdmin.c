@@ -229,6 +229,7 @@ static const struct axg_tdm_formatter_driver axg_tdmin_drv = {
 	.ops		= &axg_tdmin_ops,
 	.quirks		= &(const struct axg_tdm_formatter_hw) {
 		.skew_offset	= 3,
+		.swap_reg	= TDMIN_SWAP,
 	},
 };
 

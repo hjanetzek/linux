@@ -24,6 +24,9 @@ struct axg_tdm_formatter {
 	struct reset_control *reset;
 	bool enabled;
 	struct regmap *map;
+	/* "amlogic,tdm-swap": a channel swap instead of the identity, e.g. for a board's wiring */
+	bool has_swap;
+	u32 swap;
 };
 
 int axg_tdm_formatter_set_channel_masks(struct regmap *map,
@@ -121,6 +124,11 @@ static int axg_tdm_formatter_enable(struct axg_tdm_formatter *formatter)
 					   formatter->stream);
 	if (ret)
 		return ret;
+
+	/* prepare() wrote the identity swap */
+	if (formatter->has_swap)
+		regmap_write(formatter->map, formatter->drv->quirks->swap_reg,
+			     formatter->swap);
 
 	/* Enable the signal clocks feeding the formatter */
 	ret = clk_prepare_enable(formatter->sclk);
@@ -279,6 +287,9 @@ int axg_tdm_formatter_probe(struct platform_device *pdev)
 	regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(regs))
 		return PTR_ERR(regs);
+
+	formatter->has_swap = !of_property_read_u32(dev->of_node, "amlogic,tdm-swap",
+						    &formatter->swap);
 
 	formatter->map = devm_regmap_init_mmio(dev, regs, drv->regmap_cfg);
 	if (IS_ERR(formatter->map)) {

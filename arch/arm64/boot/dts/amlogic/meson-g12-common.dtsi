@@ -942,16 +942,21 @@
 					};
 
 					sdio_pins: sdio {
-						mux {
+						mux-0 {
 							groups = "sdio_d0",
 								 "sdio_d1",
 								 "sdio_d2",
 								 "sdio_d3",
-								 "sdio_clk",
 								 "sdio_cmd";
 							function = "sdio";
-							bias-disable;
+							bias-pull-up;
 							drive-strength-microamp = <4000>;
+						};
+
+						mux-1 {
+							groups = "sdio_clk";
+							function = "sdio";
+							bias-disable;
 						};
 					};
 
