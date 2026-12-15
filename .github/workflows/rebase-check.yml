@@ -130,6 +130,7 @@ jobs:
           r=$RUNNER_TEMP/result; cd tree
           git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/heads/nura-ci:refs/remotes/ci"
           git checkout -q ci -- nura-ci
+          git commit -qm "nura-ci strand (rebase check)"    # a clean tree: no "-dirty" in the release
           if nura-ci/build.sh "$DEV" "$RUNNER_TEMP/out" > "$r/build.log" 2>&1; then
             echo "built: kernel $(cat "$RUNNER_TEMP/out/artifacts/kernel.release")" > "$r/status"
             echo "status=built" >> "$GITHUB_OUTPUT"
