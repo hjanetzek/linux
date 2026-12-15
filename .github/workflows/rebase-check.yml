@@ -170,8 +170,8 @@ jobs:
       - name: Comment on the draft PRs (when a result changes)
         run: |
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          for f in results/*/summary; do
-            [ -f "$f" ] || continue
+          # one artifact lands directly in results/, several in results/<name>/
+          for f in $(find results -name summary | sort); do
             branch=$(sed -n 1p "$f"); target=$(sed -n 2p "$f"); status=$(sed -n 3p "$f")
             pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number')
             [ -n "$pr" ] || { echo "$branch: no open PR"; continue; }
