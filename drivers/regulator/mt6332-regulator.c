@@ -252,10 +252,29 @@ static const struct regulator_ops mt6332_buck_volt_range_ops = {
 	.get_status = mt6332_get_status,
 };
 
+/*
+ * VSRAM_DVFS2 (the CPUs' SRAM on MT6795): MediaTek's MT6795 kernel sets it through
+ * VSRAM_DVFS2_VOSEL_ON (VDVFS2_CON23) with VOSEL_CTRL left 0, while the mode check here
+ * picks RG_VSRAM_DVFS2_VOSEL (LDO_CON8) for that state; writing only that one left the
+ * output at the bootloader's 1.1 V (the CPUs hung once Vproc went above it). Write both.
+ */
+static int mt6332_ldo_vsram_set_voltage_sel(struct regulator_dev *rdev, unsigned int sel)
+{
+	struct mt6332_regulator_info *info = rdev_get_drvdata(rdev);
+	int ret;
+
+	ret = regulator_set_voltage_sel_regmap(rdev, sel);
+	if (ret || !info->vselon_reg || info->vselon_reg == rdev->desc->vsel_reg)
+		return ret;
+
+	return regmap_update_bits(rdev->regmap, info->vselon_reg, rdev->desc->vsel_mask >>
+				  (ffs(rdev->desc->vsel_mask) - 1), sel);
+}
+
 static const struct regulator_ops mt6332_ldo_volt_range_ops = {
 	.list_voltage = regulator_list_voltage_linear_range,
 	.map_voltage = regulator_map_voltage_linear_range,
-	.set_voltage_sel = regulator_set_voltage_sel_regmap,
+	.set_voltage_sel = mt6332_ldo_vsram_set_voltage_sel,
 	.get_voltage_sel = regulator_get_voltage_sel_regmap,
 	.set_voltage_time_sel = regulator_set_voltage_time_sel,
 	.enable = regulator_enable_regmap,

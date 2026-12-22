@@ -20,7 +20,14 @@ struct mt6323_pwrc {
 	struct device *dev;
 	struct regmap *regmap;
 	u32 base;
+	u16 bbpu;		/* RTC_BBPU at power off: the key, BBPU (power) cleared */
 };
+
+/*
+ * MT6331 (MT6795 phones): as MediaTek's MT6795 kernel powers off (rtc_bbpu_pwrdown()):
+ * alarm power-on (PWREN) and AUTO kept
+ */
+#define MT6331_PWROFF_BBPU	(RTC_BBPU_KEY | RTC_BBPU_AUTO | RTC_BBPU_PWREN)
 
 static int mt6323_do_pwroff(struct sys_off_data *data)
 {
@@ -28,7 +35,7 @@ static int mt6323_do_pwroff(struct sys_off_data *data)
 	unsigned int val;
 	int ret;
 
-	regmap_write(pwrc->regmap, pwrc->base + RTC_BBPU, RTC_BBPU_KEY);
+	regmap_write(pwrc->regmap, pwrc->base + RTC_BBPU, pwrc->bbpu);
 	regmap_write(pwrc->regmap, pwrc->base + RTC_WRTGR_MT6323, 1);
 
 	ret = regmap_read_poll_timeout(pwrc->regmap,
@@ -65,6 +72,7 @@ static int mt6323_pwrc_probe(struct platform_device *pdev)
 	pwrc->base = res->start;
 	pwrc->regmap = mt6397_chip->regmap;
 	pwrc->dev = &pdev->dev;
+	pwrc->bbpu = platform_get_device_id(pdev)->driver_data;
 
 	ret = devm_register_sys_off_handler(pwrc->dev,
 					    SYS_OFF_MODE_POWER_OFF,
@@ -83,8 +91,16 @@ static const struct of_device_id mt6323_pwrc_dt_match[] = {
 };
 MODULE_DEVICE_TABLE(of, mt6323_pwrc_dt_match);
 
+static const struct platform_device_id mt6323_pwrc_ids[] = {
+	{ "mt6323-pwrc", RTC_BBPU_KEY },
+	{ "mt6331-pwrc", MT6331_PWROFF_BBPU },
+	{ }
+};
+MODULE_DEVICE_TABLE(platform, mt6323_pwrc_ids);
+
 static struct platform_driver mt6323_pwrc_driver = {
 	.probe          = mt6323_pwrc_probe,
+	.id_table	= mt6323_pwrc_ids,
 	.driver         = {
 		.name   = "mt6323-pwrc",
 		.of_match_table = mt6323_pwrc_dt_match,

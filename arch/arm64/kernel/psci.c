@@ -36,12 +36,23 @@ static int __init cpu_psci_cpu_prepare(unsigned int cpu)
 	return 0;
 }
 
+/*
+ * Platforms whose firmware's PSCI CPU_ON leaves powering up the CPU to the OS (MediaTek's
+ * ATF on MT6735/MT6795: "mt-boot" in their downstream kernels powers the core's MTCMOS
+ * domain through the SPM after the call) register this, from an early initcall.
+ */
+int (*psci_cpu_boot_post)(unsigned int cpu);
+/* ... and powering it down after CPU_OFF (the core waits in WFI for that), see cpu_kill */
+int (*psci_cpu_kill_post)(unsigned int cpu);
+
 static int cpu_psci_cpu_boot(unsigned int cpu)
 {
 	phys_addr_t pa_secondary_entry = __pa_symbol(secondary_entry);
 	int err = psci_ops.cpu_on(cpu_logical_map(cpu), pa_secondary_entry);
 	if (err && err != -EPERM)
 		pr_err("failed to boot CPU%d (%d)\n", cpu, err);
+	if (!err && psci_cpu_boot_post)
+		err = psci_cpu_boot_post(cpu);
 
 	return err;
 }
@@ -97,12 +108,14 @@ static int cpu_psci_cpu_kill(unsigned int cpu)
 		if (err == PSCI_0_2_AFFINITY_LEVEL_OFF) {
 			pr_info("CPU%d killed (polled %d ms)\n", cpu,
 				jiffies_to_msecs(jiffies - start));
-			return 0;
+			return psci_cpu_kill_post ? psci_cpu_kill_post(cpu) : 0;
 		}
 
 		usleep_range(100, 1000);
 	} while (time_before(jiffies, end));
 
+	if (psci_cpu_kill_post)
+		return psci_cpu_kill_post(cpu);
 	pr_warn("CPU%d may not have shut down cleanly (AFFINITY_INFO reports %d)\n",
 			cpu, err);
 	return -ETIMEDOUT;
