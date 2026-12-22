@@ -1,0 +1,191 @@
+# Rebase check (weekly): would the device series move to a newer kernel release cleanly?
+# For every device (its newest linux-<device>-<version> branch, the series on upstream-<version>):
+# the newest stable release of the same series (7.3.6 -> 7.3.9) and the next mainline release
+# (7.3 -> 7.4) once it is out. Each target: the series rebased onto the kernel.org tag (in the
+# runner only, nothing is pushed), and if that is clean, the kernel built with the device's
+# defconfig (nura-ci/build.sh, as kernel.yml). Results: the run's summary, an artifact with the
+# logs, and a comment on the device branch's draft PR when the result changes (the fork has no
+# issues). The move itself stays manual (docs/kernel-fork.md in nura-builds: a new branch
+# linux-<device>-<new version>, a draft PR, tests on the device).
+name: rebase-check
+run-name: rebase check ${{ inputs.device || 'all devices' }}
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      device:
+        description: "only this device (e.g. samsung-s3ve3g); empty: all"
+        required: false
+      target:
+        description: "only this target tag (e.g. v7.3.9); empty: the newest stable and the next release"
+        required: false
+
+concurrency:
+  group: rebase-check
+  cancel-in-progress: true
+
+permissions: { contents: read }
+
+env:
+  STABLE: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ONLY_DEVICE: ${{ inputs.device }}
+      ONLY_TARGET: ${{ inputs.target }}
+    steps:
+      - id: plan
+        name: Device branches and their targets
+        run: |
+          tags=$(git ls-remote --tags "$STABLE" 'v*' | awk '{print $2}' | grep -v '\^{}$' |
+            sed 's|refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V)
+          heads=$(git ls-remote --heads "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'linux-*' |
+            awk '{print $2}' | sed 's|refs/heads/||')
+          entries=
+          for dev in $(echo "$heads" | sed -E 's/^linux-//; s/-[0-9][0-9.]*$//' | sort -u); do
+            [ -z "$ONLY_DEVICE" ] || [ "$dev" = "$ONLY_DEVICE" ] || continue
+            conf=$(gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$GITHUB_REPOSITORY/contents/nura-ci/devices/$dev.conf?ref=$GITHUB_SHA" 2>/dev/null) ||
+              { echo "$dev: no nura-ci/devices/$dev.conf, skipped"; continue; }
+            branch=$(echo "$heads" | grep -E "^linux-$dev-[0-9][0-9.]*$" | sort -V | tail -n 1)
+            version=${branch##*-}
+            base=$(echo "$conf" | sed -n 's/^BASE=//p'); base=${base:-upstream-$version}
+            # a base that isn't a kernel.org release (BASE set): no kernel.org targets
+            [ "$base" = "upstream-$version" ] || { echo "$branch: base $base isn't a kernel.org release, skipped"; continue; }
+            series=$(echo "$version" | cut -d. -f1,2)
+            major=${series%.*}; minor=${series#*.}
+            if [ -n "$ONLY_TARGET" ]; then
+              targets=$ONLY_TARGET
+            else
+              stable=$(echo "$tags" | grep -E "^v$series\.[0-9]+$" | tail -n 1)
+              [ "$stable" = "v$version" ] && stable=
+              next=$(echo "$tags" | grep -xE "v$major\.$((minor + 1))|v$((major + 1))\.0" | head -n 1)
+              targets="$stable $next"
+            fi
+            for t in $targets; do
+              entries="$entries{\"device\":\"$dev\",\"branch\":\"$branch\",\"version\":\"$version\",\"target\":\"$t\"},"
+            done
+            echo "$branch: targets ${targets:-none (on the newest release)}"
+          done
+          echo "matrix={\"include\":[${entries%,}]}" >> "$GITHUB_OUTPUT"
+          [ -n "$entries" ] && echo any=1 >> "$GITHUB_OUTPUT" || echo any=0 >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: plan
+    if: needs.plan.outputs.any == '1'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEV: ${{ matrix.device }}
+      BRANCH: ${{ matrix.branch }}
+      VERSION: ${{ matrix.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm bc bison flex libssl-dev libelf-dev cpio python3 >/dev/null
+      - name: Rebase
+        id: rebase
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"; r=$RUNNER_TEMP/result
+          n=$(gh api "repos/$GITHUB_REPOSITORY/compare/upstream-$VERSION...$BRANCH" --jq .ahead_by)
+          git init -q tree; cd tree
+          git config user.name "rebase-check"; git config user.email "rebase-check@invalid"
+          git fetch -q --depth=$((n + 1)) "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/heads/$BRANCH:refs/heads/series"
+          git fetch -q --depth=1 "$STABLE" "refs/tags/$TARGET:refs/tags/$TARGET"
+          git checkout -q series
+          echo "$n" > "$r/commits"
+          if git rebase -q --onto "$TARGET" "series~$n" series > "$r/rebase.log" 2>&1; then
+            echo "clean" > "$r/status"
+            echo "status=clean" >> "$GITHUB_OUTPUT"
+          else
+            stopped=$(git log -1 --format='%h %s' REBASE_HEAD 2>/dev/null || echo '?')
+            done_n=$(git rev-list --count "$TARGET"..HEAD 2>/dev/null || echo '?')
+            {
+              echo "conflict at commit $((done_n + 1)) of $n: $stopped"
+              echo "files:"; git diff --name-only --diff-filter=U | sed 's/^/  /'
+            } > "$r/status"
+            git diff > "$r/conflict.diff" || true
+            echo "status=conflict" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$r/status"
+      - name: Build
+        id: build
+        if: steps.rebase.outputs.status == 'clean'
+        run: |
+          r=$RUNNER_TEMP/result; cd tree
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/heads/nura-ci:refs/remotes/ci"
+          git checkout -q ci -- nura-ci
+          git commit -qm "nura-ci strand (rebase check)"    # a clean tree: no "-dirty" in the release
+          if nura-ci/build.sh "$DEV" "$RUNNER_TEMP/out" > "$r/build.log" 2>&1; then
+            echo "built: kernel $(cat "$RUNNER_TEMP/out/artifacts/kernel.release")" > "$r/status"
+            echo "status=built" >> "$GITHUB_OUTPUT"
+          else
+            { echo "rebase clean, build failed:"; grep -E "error:|Error [0-9]|\*\*\*" "$r/build.log" | head -n 20; } > "$r/status"
+            echo "status=build-failed" >> "$GITHUB_OUTPUT"
+          fi
+          grep -c "warning:" "$r/build.log" > "$r/warnings" || true
+          cat "$r/status"
+      - name: Result
+        if: always()
+        run: |
+          r=$RUNNER_TEMP/result
+          status=${{ steps.build.outputs.status || steps.rebase.outputs.status || 'error' }}
+          printf '%s\n%s\n%s\n%s\n' "$BRANCH" "$TARGET" "$status" "$(head -c 3000 "$r/status" 2>/dev/null)" > "$r/summary"
+          { echo "### $BRANCH onto $TARGET: $status"; echo '```'; cat "$r/status" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rebase-${{ matrix.device }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/result
+          retention-days: 30
+      - name: Fail on a conflict or a failed build
+        if: steps.build.outputs.status != 'built'
+        run: exit 1
+
+  report:
+    needs: check
+    if: always() && needs.check.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, pull-requests: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { pattern: "rebase-*", path: results }
+      - name: Comment on the draft PRs (when a result changes)
+        run: |
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # one artifact lands directly in results/, several in results/<name>/
+          for f in $(find results -name summary | sort); do
+            branch=$(sed -n 1p "$f"); target=$(sed -n 2p "$f"); status=$(sed -n 3p "$f")
+            pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number')
+            [ -n "$pr" ] || { echo "$branch: no open PR"; continue; }
+            marker="<!-- rebase-check $target -->"
+            last=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate \
+              --jq "[.[] | select(.body | contains(\"$marker\"))] | last | .body" 2>/dev/null |
+              sed -n 's/^\*\*rebase check onto [^:]*: \([a-z-]*\)\*\*.*/\1/p')
+            [ "$last" = "$status" ] && { echo "$branch onto $target: $status (unchanged)"; continue; }
+            {
+              echo "$marker"
+              echo "**rebase check onto $target: $status** ($run)"
+              echo; echo '```'; sed -n '4,$p' "$f"; echo '```'
+            } > body.md
+            gh pr comment "$pr" -R "$GITHUB_REPOSITORY" --body-file body.md
+            echo "$branch onto $target: $status (commented on #$pr)"
+          done
