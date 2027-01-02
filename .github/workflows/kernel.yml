@@ -145,6 +145,9 @@ jobs:
             echo "no NURA_DISPATCH_TOKEN secret: not packaged" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           . "nura-ci/devices/$DEVICE.conf"
+          if [ -z "${NURA_RECIPE:-}" ]; then
+            echo "no NURA_RECIPE for $DEVICE: not packaged for nura-builds" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
           start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           jq -n --arg b "$BRANCH" --arg s "$SHA" --arg u "$URL" --arg r "$NURA_RECIPE" \
             --arg n "$NURA_BRANCH" --arg w "$NURA_WORKFLOW" --arg a "${NURA_ARTIFACT:-}" \
